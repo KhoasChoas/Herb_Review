@@ -11,15 +11,24 @@ import androidx.compose.ui.graphics.Color
 private val LightColors = lightColorScheme(
     primary = HerbBrown,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFF0DECF),
+    primaryContainer = Color(0xFFE5D2BE),
     onPrimaryContainer = Color(0xFF2A160C),
     secondary = HerbBrownDeep,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF4E8DC),
+    secondaryContainer = Color(0xFFD4C9BB),
     onSecondaryContainer = Color(0xFF29160C),
+    tertiary = Color(0xFF6D5545),
+    onTertiary = Color.White,
     background = WoodLight,
+    onBackground = Color(0xFF1E1611),
     surface = WoodSurface,
-    surfaceVariant = Color(0xFFF6EDE3),
+    onSurface = Color(0xFF1E1611),
+    surfaceVariant = Color(0xFFE8DFD3),
+    onSurfaceVariant = Color(0xFF4A3F36),
+    outline = Color(0xFF9A8B7C),
+    outlineVariant = Color(0xFFC9BFB2),
+    error = Color(0xFFB3261E),
+    onError = Color.White,
 )
 
 private val DarkColors = darkColorScheme(

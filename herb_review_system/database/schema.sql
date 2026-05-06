@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS pharmacists (
     title_rank              TEXT,   -- 职称
     job_title               TEXT,   -- 职务（用于判断药剂科主任）
     department              TEXT,   -- 科室
-    password_credential     TEXT,   -- 原型阶段存导入值；上线改为 password_hash
+    password_credential     TEXT,   -- 存储口令凭据（建议 pbkdf2_sha256$iterations$salt$digest）
     is_department_director  INTEGER NOT NULL DEFAULT 0 CHECK (is_department_director IN (0, 1)),
     can_submit_error_report INTEGER NOT NULL DEFAULT 1 CHECK (can_submit_error_report IN (0, 1)),
     imported_at             TEXT NOT NULL DEFAULT (datetime('now'))
@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS review_sessions (
     created_by_pharmacist_id    INTEGER NOT NULL,
     status                      TEXT NOT NULL DEFAULT 'draft'
         CHECK (status IN ('draft', 'in_progress', 'completed', 'cancelled')),
-    llm_model_name              TEXT DEFAULT 'ChatGLM3',
+    llm_model_name              TEXT DEFAULT 'default',
     notes                       TEXT,
     created_at                  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at                  TEXT NOT NULL DEFAULT (datetime('now')),
@@ -186,6 +186,7 @@ SELECT
     er.created_at AS reported_at,
     er.status AS report_status,
     ss.step_index,
+    ss.image_uri AS step_image_uri,
     ss.expected_herb_name,
     ss.llm_recognized_name,
     reporter.full_name AS reported_by_name,

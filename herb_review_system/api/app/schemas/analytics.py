@@ -42,6 +42,7 @@ class DirectorErrorTimelineRow(ConfigModel):
     reported_at: str | None = None
     report_status: str | None = None
     step_index: int | None = None
+    step_image_uri: str | None = None
     expected_herb_name: str | None = None
     llm_recognized_name: str | None = None
     reported_by_name: str | None = None

@@ -14,19 +14,105 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import sqlite3
 import sys
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
+import re
 
 
 SEED_TAG = "seed:director_demo_v3"
+WEB_PREFIX = "/static/herb-step-images"
 
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def _step_image_root() -> Path:
+    return _repo_root() / "herb_review_system" / "data" / "herb_step_images"
+
+
+def _example_image_root() -> Path:
+    return _step_image_root() / "Example_image"
+
+
+def _seed_demo_image_root() -> Path:
+    return _step_image_root() / "seed_demo"
+
+
+def _safe_name(raw: str, fallback: str = "step") -> str:
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._-")
+    return safe or fallback
+
+
+def _normalize_herb_key(raw: str) -> str:
+    text = re.sub(r"^\d+", "", raw).strip()
+    text = text.replace("（", "(").replace("）", ")")
+    text = re.sub(r"\s+", "", text)
+    return text
+
+
+def _collect_example_images() -> dict[str, list[Path]]:
+    root = _example_image_root()
+    if not root.exists():
+        return {}
+    grouped: dict[str, list[Path]] = defaultdict(list)
+    for child in sorted(root.iterdir()):
+        if not child.is_dir():
+            continue
+        herb_key = _normalize_herb_key(child.name)
+        if not herb_key:
+            continue
+        files = sorted(p for p in child.iterdir() if p.is_file())
+        if files:
+            grouped[herb_key].extend(files)
+    return dict(grouped)
+
+
+def _pick_example_image(
+    herb_name: str,
+    example_images: dict[str, list[Path]],
+    pick_counts: dict[str, int],
+) -> Path | None:
+    herb_key = _normalize_herb_key(herb_name)
+    candidates = example_images.get(herb_key)
+    if not candidates:
+        fuzzy_keys = [k for k in example_images if herb_key in k or k in herb_key]
+        if fuzzy_keys:
+            fuzzy_keys.sort(key=len)
+            candidates = example_images[fuzzy_keys[0]]
+            herb_key = fuzzy_keys[0]
+    if not candidates:
+        return None
+    idx = pick_counts[herb_key] % len(candidates)
+    pick_counts[herb_key] += 1
+    return candidates[idx]
+
+
+def _copy_seed_demo_image(session_id: str, step_index: int, herb_name: str, source: Path) -> str:
+    dest_dir = _seed_demo_image_root() / _safe_name(session_id, "session")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    suffix = source.suffix.lower() or ".jpg"
+    source_part = _safe_name(source.stem, "img")
+    herb_part = _safe_name(herb_name, "herb")
+    dest_name = f"{step_index:02d}_{herb_part}_{source_part}{suffix}"
+    dest_path = dest_dir / dest_name
+    shutil.copy2(source, dest_path)
+    relative = dest_path.relative_to(_step_image_root()).as_posix()
+    return f"{WEB_PREFIX}/{relative}"
+
+
+def clear_seed_demo_images() -> int:
+    seed_root = _seed_demo_image_root()
+    if not seed_root.exists():
+        return 0
+    file_count = sum(1 for p in seed_root.rglob("*") if p.is_file())
+    shutil.rmtree(seed_root)
+    return file_count
 
 
 def _kotlin_escape(s: str | None) -> str:
@@ -70,6 +156,7 @@ def recreate_director_views(conn: sqlite3.Connection) -> None:
             er.created_at AS reported_at,
             er.status AS report_status,
             ss.step_index,
+            ss.image_uri AS step_image_uri,
             ss.expected_herb_name,
             ss.llm_recognized_name,
             reporter.full_name AS reported_by_name,
@@ -180,12 +267,14 @@ def insert_session_with_flow(
     with_error: bool,
     reporter_id: int,
     reviewer_id: int,
+    example_images: dict[str, list[Path]],
+    example_pick_counts: dict[str, int],
 ) -> None:
     cur = conn.cursor()
     cur.execute(
         """
         INSERT INTO review_sessions (id, prescription_id, created_by_pharmacist_id, status, llm_model_name, notes, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'ChatGLM3', ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'default', ?, ?, ?)
         """,
         (
             session_id,
@@ -207,6 +296,10 @@ def insert_session_with_flow(
             rec, conf = herb + "（待确认）", 0.55
         else:
             rec, conf = None, None
+        image_uri = None
+        source_image = _pick_example_image(herb, example_images, example_pick_counts)
+        if source_image is not None:
+            image_uri = _copy_seed_demo_image(session_id, idx, herb, source_image)
         cur.execute(
             """
             INSERT INTO session_steps (
@@ -219,10 +312,10 @@ def insert_session_with_flow(
                 idx,
                 item_id,
                 herb,
-                f"demo://image/{session_id}/{idx}.jpg",
+                image_uri,
                 rec,
                 conf,
-                '{"demo":true,"model":"ChatGLM3"}',
+                '{"demo":true,"model":"default"}',
                 mst,
                 created_at,
                 created_at,
@@ -266,6 +359,8 @@ def seed_demo(conn: sqlite3.Connection) -> list[str]:
     director_id, other_id, _, _ = pick_pharmacists(conn)
     rx_list = pick_prescriptions(conn, limit=6)
     session_ids: list[str] = []
+    example_images = _collect_example_images()
+    example_pick_counts: dict[str, int] = defaultdict(int)
 
     base = datetime.now().replace(microsecond=0)
 
@@ -329,6 +424,8 @@ def seed_demo(conn: sqlite3.Connection) -> list[str]:
             with_error=bool(sc["with_error"]),
             reporter_id=int(sc["reporter"]),
             reviewer_id=int(sc["reviewer"]),
+            example_images=example_images,
+            example_pick_counts=example_pick_counts,
         )
     return session_ids
 
@@ -350,7 +447,7 @@ def export_android_kotlin(conn: sqlite3.Connection, out_path: Path, session_ids:
 
     cur.execute(
         f"""
-        SELECT error_report_id, reported_at, report_status, step_index, expected_herb_name, llm_recognized_name,
+        SELECT error_report_id, reported_at, report_status, step_index, step_image_uri, expected_herb_name, llm_recognized_name,
                reported_by_name, prescription_no, review_id, reviewed_at, reviewer_name, decision, agreed_herb_name, review_comment
         FROM director_error_resolution_timeline
         WHERE error_report_id IN (
@@ -412,7 +509,7 @@ def export_android_kotlin(conn: sqlite3.Connection, out_path: Path, session_ids:
         )
 
     def row_timeline(r):
-        rid = r[8]
+        rid = r[9]
         review_id = "null" if rid is None else str(int(rid))
         return (
             f'DirectorErrorTimelineRow(\n'
@@ -420,16 +517,17 @@ def export_android_kotlin(conn: sqlite3.Connection, out_path: Path, session_ids:
             f'                reportedAt = {_kotlin_escape(r[1])},\n'
             f'                reportStatus = {_kotlin_escape(r[2])},\n'
             f'                stepIndex = {int(r[3])},\n'
-            f'                expectedHerbName = {_kotlin_escape(r[4])},\n'
-            f'                llmRecognizedName = {_kotlin_str_or_null(r[5])},\n'
-            f'                reportedByName = {_kotlin_escape(r[6])},\n'
-            f'                prescriptionNo = {_kotlin_escape(r[7])},\n'
+            f'                stepImageUri = {_kotlin_str_or_null(r[4])},\n'
+            f'                expectedHerbName = {_kotlin_escape(r[5])},\n'
+            f'                llmRecognizedName = {_kotlin_str_or_null(r[6])},\n'
+            f'                reportedByName = {_kotlin_escape(r[7])},\n'
+            f'                prescriptionNo = {_kotlin_escape(r[8])},\n'
             f'                reviewId = {review_id},\n'
-            f'                reviewedAt = {_kotlin_str_or_null(r[9])},\n'
-            f'                reviewerName = {_kotlin_str_or_null(r[10])},\n'
-            f'                decision = {_kotlin_str_or_null(r[11])},\n'
-            f'                agreedHerbName = {_kotlin_str_or_null(r[12])},\n'
-            f'                reviewComment = {_kotlin_str_or_null(r[13])},\n'
+            f'                reviewedAt = {_kotlin_str_or_null(r[10])},\n'
+            f'                reviewerName = {_kotlin_str_or_null(r[11])},\n'
+            f'                decision = {_kotlin_str_or_null(r[12])},\n'
+            f'                agreedHerbName = {_kotlin_str_or_null(r[13])},\n'
+            f'                reviewComment = {_kotlin_str_or_null(r[14])},\n'
             f'            )'
         )
 
@@ -477,6 +575,7 @@ data class DirectorErrorTimelineRow(
     val reportedAt: String,
     val reportStatus: String,
     val stepIndex: Int,
+    val stepImageUri: String?,
     val expectedHerbName: String,
     val llmRecognizedName: String?,
     val reportedByName: String,
@@ -594,7 +693,7 @@ def export_review_flow_demo(conn: sqlite3.Connection, out_path: Path) -> None:
         sid = str(srow[0])
         cur.execute(
             """
-            SELECT ss.step_index, ss.expected_herb_name, ss.llm_recognized_name, ss.match_status,
+            SELECT ss.step_index, ss.expected_herb_name, ss.image_uri, ss.llm_recognized_name, ss.match_status,
                    rr.decision, rr.agreed_herb_name, rev.full_name, rr.comment,
                    CASE WHEN er.id IS NOT NULL THEN 1 ELSE 0 END AS has_error_report
             FROM session_steps ss
@@ -619,6 +718,7 @@ def export_review_flow_demo(conn: sqlite3.Connection, out_path: Path) -> None:
                 (
                     int(ln[0]),
                     str(ln[1]),
+                    None,
                     str(ln[1]),
                     "correct",
                     None,
@@ -640,17 +740,18 @@ def export_review_flow_demo(conn: sqlite3.Connection, out_path: Path) -> None:
         )
 
     def row_flow(r):
-        has_er = bool(int(r[8])) if r[8] is not None else False
+        has_er = bool(int(r[9])) if r[9] is not None else False
         return (
             f'ReviewFlowStepDemo(\n'
             f'                stepIndex = {int(r[0])},\n'
             f'                herbName = {_kotlin_escape(r[1])},\n'
-            f'                llmRecognizedName = {_kotlin_str_or_null(r[2])},\n'
-            f'                matchStatus = {_kotlin_escape(r[3])},\n'
-            f'                reviewDecision = {_kotlin_str_or_null(r[4])},\n'
-            f'                reviewAgreedHerbName = {_kotlin_str_or_null(r[5])},\n'
-            f'                reviewerName = {_kotlin_str_or_null(r[6])},\n'
-            f'                reviewComment = {_kotlin_str_or_null(r[7])},\n'
+            f'                imageUri = {_kotlin_str_or_null(r[2])},\n'
+            f'                llmRecognizedName = {_kotlin_str_or_null(r[3])},\n'
+            f'                matchStatus = {_kotlin_escape(r[4])},\n'
+            f'                reviewDecision = {_kotlin_str_or_null(r[5])},\n'
+            f'                reviewAgreedHerbName = {_kotlin_str_or_null(r[6])},\n'
+            f'                reviewerName = {_kotlin_str_or_null(r[7])},\n'
+            f'                reviewComment = {_kotlin_str_or_null(r[8])},\n'
             f'                hasErrorReport = {str(has_er).lower()},\n'
             f'            )'
         )
@@ -691,6 +792,7 @@ data class ReviewPresetPrescriptionDemo(
 data class ReviewFlowStepDemo(
     val stepIndex: Int,
     val herbName: String,
+    val imageUri: String?,
     val llmRecognizedName: String?,
     val matchStatus: String,
     val reviewDecision: String?,
@@ -793,7 +895,9 @@ def main(argv: list[str]) -> int:
         recreate_director_views(conn)
         if not args.no_seed:
             removed = clear_seed_sessions(conn)
+            removed_images = clear_seed_demo_images()
             print(f"已清除旧种子会话: {removed} 条")
+            print(f"已清除旧种子样例图: {removed_images} 张")
             session_ids = seed_demo(conn)
             print(f"已写入新种子会话: {len(session_ids)} 条")
         else:

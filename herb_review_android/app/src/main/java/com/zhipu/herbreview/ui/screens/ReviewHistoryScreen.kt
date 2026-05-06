@@ -18,7 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -54,12 +54,14 @@ import com.zhipu.herbreview.network.ReviewSessionDto
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 
+private const val SHOW_DEBUG_INFO = false
+
 @Composable
 fun ReviewHistoryScreen(
     modifier: Modifier = Modifier,
     session: PharmacistSession,
     onBack: () -> Unit,
-    onOpenHistorySession: (String) -> Unit = {},
+    onOpenHistorySession: (String, Int, String) -> Unit = { _, _, _ -> },
 ) {
     val ctx = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -137,7 +139,7 @@ fun ReviewHistoryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             }
             Spacer(Modifier.width(4.dp))
             Column(Modifier.weight(1f)) {
@@ -157,7 +159,7 @@ fun ReviewHistoryScreen(
                 color = MaterialTheme.colorScheme.tertiary,
             )
             Spacer(Modifier.height(8.dp))
-        } else {
+        } else if (SHOW_DEBUG_INFO) {
             Text(
                 text = "接口：GET /review-sessions?mine=true · ${BuildConfig.HERB_API_BASE_URL}",
                 style = MaterialTheme.typography.labelSmall,
@@ -283,8 +285,7 @@ fun ReviewHistoryScreen(
                         selected = row.sessionId == selectedSessionId,
                         onSelect = { selectedSessionId = row.sessionId },
                         onQuickOpen = {
-                            onOpenHistorySession(row.sessionId)
-                            onBack()
+                            onOpenHistorySession(row.sessionId, row.prescriptionId, row.prescriptionNo)
                         },
                     )
                 }
@@ -305,8 +306,9 @@ fun ReviewHistoryScreen(
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
-                    onOpenHistorySession(selectedSessionId)
-                    onBack()
+                    filtered.firstOrNull { it.sessionId == selectedSessionId }?.let { row ->
+                        onOpenHistorySession(row.sessionId, row.prescriptionId, row.prescriptionNo)
+                    }
                 },
                 enabled = selectedSessionId.isNotEmpty() && !loadingRemote,
                 modifier = Modifier.fillMaxWidth(),
@@ -314,7 +316,7 @@ fun ReviewHistoryScreen(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("在复核页打开所选会话")
+                Text("查看所选复核结果")
             }
         }
     }
@@ -327,6 +329,7 @@ private data class MergedHistoryRow(
     val timeLine: String,
     val detail: String,
     val sourceBadge: String,
+    val chainCount: Int,
 )
 
 private fun MergedHistoryRow.matchesHistoryQuery(q: String): Boolean {
@@ -337,6 +340,7 @@ private fun MergedHistoryRow.matchesHistoryQuery(q: String): Boolean {
         detail,
         timeLine,
         sourceBadge,
+        "链路$chainCount",
     )
     return fields.any { it.contains(q, ignoreCase = true) }
 }
@@ -347,34 +351,44 @@ private fun mergeReviewHistory(
 ): List<MergedHistoryRow> {
     val df = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
     val out = mutableListOf<MergedHistoryRow>()
-    val seen = mutableSetOf<String>()
-    for (r in remote.sortedByDescending { it.updatedAt }) {
-        val steps = r.steps
+    val remoteSorted = remote.sortedByDescending { it.updatedAt }
+    val remoteByPrescription = remoteSorted.groupBy { it.prescriptionId }
+    val seenRemoteSessionIds = mutableSetOf<String>()
+    for ((prescriptionId, sessions) in remoteByPrescription) {
+        val latest = sessions.first()
+        sessions.forEach { seenRemoteSessionIds += it.id }
+        val steps = latest.steps
         val c = steps.count { it.matchStatus == "correct" }
         val ic = steps.count { it.matchStatus == "incorrect" }
         val nr = steps.count { it.matchStatus == "needs_review" }
         out.add(
             MergedHistoryRow(
-                sessionId = r.id,
-                prescriptionNo = r.prescriptionNo ?: "—",
-                prescriptionId = r.prescriptionId,
-                timeLine = r.updatedAt,
+                sessionId = latest.id,
+                prescriptionNo = latest.prescriptionNo ?: "—",
+                prescriptionId = prescriptionId,
+                timeLine = latest.updatedAt,
                 detail = "步骤 ${steps.size} · 一致 $c · 不符 $ic · 存疑 $nr",
-                sourceBadge = "服务器 · completed",
+                sourceBadge = "服务器 · 完整链路",
+                chainCount = sessions.size,
             ),
         )
-        seen.add(r.id)
     }
-    for (l in local.sortedByDescending { it.completedAtMillis }) {
-        if (l.sessionId in seen) continue
+
+    val remotePrescriptionIds = remoteByPrescription.keys
+    val localByPrescription = local.sortedByDescending { it.completedAtMillis }.groupBy { it.prescriptionId }
+    for ((prescriptionId, sessions) in localByPrescription) {
+        if (prescriptionId in remotePrescriptionIds) continue
+        val latest = sessions.first()
+        if (latest.sessionId in seenRemoteSessionIds) continue
         out.add(
             MergedHistoryRow(
-                sessionId = l.sessionId,
-                prescriptionNo = l.prescriptionNo,
-                prescriptionId = l.prescriptionId,
-                timeLine = df.format(l.completedAtMillis),
-                detail = "步骤 ${l.stepTotal} · 一致 ${l.stepCorrect} · 不符 ${l.stepIncorrect} · 存疑 ${l.stepNeedsReview}",
-                sourceBadge = "本机 · ${l.archiveStatus}",
+                sessionId = latest.sessionId,
+                prescriptionNo = latest.prescriptionNo,
+                prescriptionId = latest.prescriptionId,
+                timeLine = df.format(latest.completedAtMillis),
+                detail = "步骤 ${latest.stepTotal} · 一致 ${latest.stepCorrect} · 不符 ${latest.stepIncorrect} · 存疑 ${latest.stepNeedsReview}",
+                sourceBadge = "本机 · ${latest.archiveStatus}",
+                chainCount = sessions.size,
             ),
         )
     }
@@ -430,6 +444,11 @@ private fun HistoryMergedCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "会话 $idShort · ${row.timeLine}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "链路会话数：${row.chainCount}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

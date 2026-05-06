@@ -2,6 +2,9 @@ package com.zhipu.herbreview.network
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.zhipu.herbreview.BuildConfig
 import com.zhipu.herbreview.data.DirectorAuditLogRow
 import com.zhipu.herbreview.data.DirectorErrorTimelineRow
@@ -10,6 +13,7 @@ import com.zhipu.herbreview.data.DirectorWorkOverviewRow
 import com.zhipu.herbreview.data.ReviewFlowStepDemo
 import com.zhipu.herbreview.data.ReviewPresetPrescriptionDemo
 import com.zhipu.herbreview.data.ReviewPrescriptionLineDemo
+import com.zhipu.herbreview.model.PharmacistSession
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -47,9 +51,11 @@ object HerbReviewRemote {
             val req = builder.build()
             chain.proceed(req)
         }
+        // Local PyTorch first load + large image base64 can exceed 30s without server-side warmup
         val client = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
             .addInterceptor(auth)
             .addInterceptor(logging)
             .build()
@@ -63,13 +69,34 @@ object HerbReviewRemote {
 
     fun isConfigured(): Boolean = BuildConfig.HERB_API_BASE_URL.isNotBlank()
 
+    fun logout() {
+        HerbApiAuth.bearerToken = null
+        HerbApiAuth.devPharmacistId = null
+    }
+
+    suspend fun loginWithPassword(employeeId: String, password: String): PharmacistSession {
+        val service = api ?: throw IllegalStateException("API 未配置")
+        logout()
+        val body = LoginRequestDto(employeeId = employeeId.trim(), password = password)
+        val token = service.login(body).accessToken
+        HerbApiAuth.bearerToken = token
+        val me = service.me().pharmacist
+        return PharmacistSession(
+            employeeId = me.employeeId,
+            displayName = me.fullName,
+            isDepartmentDirector = me.isDepartmentDirector == 1,
+            canSubmitErrorReport = true,
+        )
+    }
+
     suspend fun ensureLoggedIn() {
         val service = api ?: return
+        if (!HerbApiAuth.bearerToken.isNullOrBlank() || !HerbApiAuth.devPharmacistId.isNullOrBlank()) {
+            return
+        }
         val eid = BuildConfig.HERB_API_LOGIN_EMPLOYEE_ID.trim()
         val pw = BuildConfig.HERB_API_LOGIN_PASSWORD
         val devId = BuildConfig.HERB_API_DEV_PHARMACIST_ID.trim()
-        HerbApiAuth.bearerToken = null
-        HerbApiAuth.devPharmacistId = null
         if (eid.isEmpty()) {
             if (devId.isNotEmpty()) {
                 HerbApiAuth.devPharmacistId = devId
@@ -82,14 +109,9 @@ object HerbReviewRemote {
             val token = service.login(body).accessToken
             HerbApiAuth.bearerToken = token
         } catch (e: Exception) {
-            if (devId.isNotEmpty()) {
-                HerbApiAuth.devPharmacistId = devId
-                HerbApiAuth.bearerToken = null
-                return
-            }
             if (e is HttpException && e.code() == 401) {
                 throw IllegalStateException(
-                    "登录失败 401：请检查 herbApi.loginPassword，或配置 herbApi.devPharmacistId 走开发头认证",
+                    "登录失败 401：请检查 herbApi.loginEmployeeId / herbApi.loginPassword",
                 )
             }
             throw e
@@ -109,6 +131,11 @@ object HerbReviewRemote {
     suspend fun fetchPrescriptionById(id: Int): PrescriptionDetailDto {
         val service = api ?: throw IllegalStateException("API 未配置")
         return service.getPrescription(id)
+    }
+
+    suspend fun fetchServerTime(): String? {
+        val service = api ?: throw IllegalStateException("API 未配置")
+        return service.health().serverTime
     }
 
     suspend fun createReviewSession(prescriptionId: Int): ReviewSessionDto {
@@ -149,24 +176,64 @@ object HerbReviewRemote {
         recognizedName: String?,
         matchStatus: String,
         reviewerComment: String = "模拟拍摄回写",
+        llmConfidence: Double? = null,
+        llmRawResponse: String? = null,
+        includeLlmFields: Boolean = false,
     ): SessionStepDto {
         val service = api ?: throw IllegalStateException("API 未配置")
-        return service.patchSessionStep(
+        val body = JsonObject()
+        if (recognizedName == null) {
+            body.add("llm_recognized_name", JsonNull.INSTANCE)
+        } else {
+            body.add("llm_recognized_name", JsonPrimitive(recognizedName))
+        }
+        body.add("match_status", JsonPrimitive(matchStatus))
+        body.add("reviewer_comment", JsonPrimitive(reviewerComment))
+        if (includeLlmFields) {
+            if (llmConfidence == null) {
+                body.add("llm_confidence", JsonNull.INSTANCE)
+            } else {
+                body.add("llm_confidence", JsonPrimitive(llmConfidence))
+            }
+            if (llmRawResponse == null) {
+                body.add("llm_raw_response", JsonNull.INSTANCE)
+            } else {
+                body.add("llm_raw_response", JsonPrimitive(llmRawResponse))
+            }
+        }
+        return service.patchSessionStep(sessionId = sessionId, stepId = stepId, body = body)
+    }
+
+    suspend fun patchReviewStepUndoCapture(sessionId: String, stepId: Int): SessionStepDto =
+        patchReviewStep(
             sessionId = sessionId,
             stepId = stepId,
-            body = SessionStepPatchDto(
-                llmRecognizedName = recognizedName,
-                matchStatus = matchStatus,
-                reviewerComment = reviewerComment,
-            ),
+            recognizedName = null,
+            matchStatus = "pending",
+            reviewerComment = "undo capture",
+            llmConfidence = null,
+            llmRawResponse = null,
+            includeLlmFields = true,
         )
-    }
 
     suspend fun completeReviewSession(sessionId: String): ReviewSessionDto {
         val service = api ?: throw IllegalStateException("API 未配置")
         return service.patchSessionStatus(
             sessionId = sessionId,
             body = SessionStatusPatchDto(status = "completed"),
+        )
+    }
+
+    /** 复核中切换 Tab / 退出流程：挂起到工作台「挂起队列」（draft + suspended_nav_abandon=1）。 */
+    suspend fun suspendSessionNavAbandon(sessionId: String): ReviewSessionDto {
+        val service = api ?: throw IllegalStateException("API 未配置")
+        ensureLoggedIn()
+        return service.patchSessionStatus(
+            sessionId = sessionId,
+            body = SessionStatusPatchDto(
+                status = "draft",
+                notes = "suspended_nav_abandon=1",
+            ),
         )
     }
 
@@ -238,6 +305,23 @@ object HerbReviewRemote {
             ),
         )
     }
+
+    suspend fun recognizeHerbByImage(
+        sessionId: String,
+        stepId: Int,
+        expectedHerbName: String?,
+        imageBase64: String,
+    ): HerbRecognitionResponseDto {
+        val service = api ?: throw IllegalStateException("API 未配置")
+        return service.recognizeHerb(
+            HerbRecognitionRequestDto(
+                sessionId = sessionId,
+                stepId = stepId,
+                expectedHerbName = expectedHerbName,
+                imageBase64 = imageBase64,
+            ),
+        )
+    }
 }
 
 fun PrescriptionDetailDto.toPresetDemo(): ReviewPresetPrescriptionDemo =
@@ -262,6 +346,7 @@ fun ReviewSessionDto.toFlowSteps(): List<ReviewFlowStepDemo> =
         ReviewFlowStepDemo(
             stepIndex = s.stepIndex,
             herbName = s.expectedHerbName,
+            imageUri = s.imageUri,
             llmRecognizedName = s.llmRecognizedName,
             matchStatus = s.matchStatus,
             reviewDecision = null,
@@ -269,6 +354,11 @@ fun ReviewSessionDto.toFlowSteps(): List<ReviewFlowStepDemo> =
             reviewerName = null,
             reviewComment = s.reviewerComment,
             hasErrorReport = false,
+            errorInboxAwaiting = s.errorInboxAwaiting,
+            errorInboxDecision = s.errorInboxDecision,
+            errorInboxAgreedHerbName = s.errorInboxAgreedHerbName,
+            errorInboxComment = s.errorInboxComment,
+            errorInboxReviewerName = s.errorInboxReviewerName,
             sessionStepId = s.id,
         )
     }
@@ -299,6 +389,7 @@ fun DirectorWorkRowDto.toOverviewRow(): DirectorWorkOverviewRow =
 fun SessionStepDto.toDirectorStep(sessionId: String): DirectorSessionStepRow =
     DirectorSessionStepRow(
         sessionId = sessionId,
+        sessionStepId = id,
         stepIndex = stepIndex,
         herbName = expectedHerbName,
         llmRecognizedName = llmRecognizedName,
@@ -308,6 +399,11 @@ fun SessionStepDto.toDirectorStep(sessionId: String): DirectorSessionStepRow =
         reviewerName = null,
         reviewComment = reviewerComment,
         hasErrorReport = false,
+        errorInboxAwaiting = errorInboxAwaiting,
+        errorInboxDecision = errorInboxDecision,
+        errorInboxAgreedHerbName = errorInboxAgreedHerbName,
+        errorInboxComment = errorInboxComment,
+        errorInboxReviewerName = errorInboxReviewerName,
     )
 
 fun DirectorAuditLogDto.toAuditLogRow(): DirectorAuditLogRow =
@@ -327,6 +423,7 @@ fun DirectorErrorTimelineDto.toErrorTimelineRow(): DirectorErrorTimelineRow =
         reportedAt = reportedAt.orEmpty(),
         reportStatus = reportStatus.orEmpty(),
         stepIndex = stepIndex ?: 0,
+        stepImageUri = stepImageUri,
         expectedHerbName = expectedHerbName.orEmpty(),
         llmRecognizedName = llmRecognizedName,
         reportedByName = reportedByName.orEmpty(),

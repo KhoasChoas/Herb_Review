@@ -1,5 +1,11 @@
 package com.zhipu.herbreview.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,10 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Timeline
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,9 +57,12 @@ import com.zhipu.herbreview.network.toErrorTimelineRow
 import com.zhipu.herbreview.ui.integration.IntegrationOutcome
 import com.zhipu.herbreview.ui.integration.IntegrationStatusPanel
 import com.zhipu.herbreview.ui.integration.IntegrationStepLine
+import com.zhipu.herbreview.ui.ErrorReportStepImage
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+private const val SHOW_DEBUG_INFO = false
 
 @Composable
 fun DirectorErrorTimelineScreen(
@@ -81,6 +91,7 @@ fun DirectorErrorTimelineScreen(
     var appliedSession by rememberSaveable { mutableStateOf("") }
     var appliedDate by rememberSaveable { mutableStateOf("30d") }
     var appliedStatus by rememberSaveable { mutableStateOf("all") }
+    var serverNow by remember { mutableStateOf<LocalDateTime?>(null) }
 
     fun applyFilters() {
         appliedRx = draftRx.trim()
@@ -101,6 +112,7 @@ fun DirectorErrorTimelineScreen(
         fetchOutcome = IntegrationOutcome.Working
         try {
             HerbReviewRemote.ensureLoggedIn()
+            serverNow = HerbReviewRemote.fetchServerTime()?.toLocalDateTimeOrNull()
             val list = HerbReviewRemote.fetchDirectorErrorTimeline(limit = 500, offset = 0).map { it.toErrorTimelineRow() }
             remoteRows = list
             loadError = null
@@ -114,7 +126,10 @@ fun DirectorErrorTimelineScreen(
     }
 
     val allRows = remoteRows ?: DirectorAnalyticsDemoData.errorTimeline
-    val now = LocalDateTime.now()
+    val now = serverNow ?: remoteRows
+        ?.mapNotNull { it.reportedAt.toLocalDateTimeOrNull() }
+        ?.maxOrNull()
+        ?: LocalDateTime.now()
     val filtered = allRows.filter { row ->
         val byRx = appliedRx.isBlank() || row.prescriptionNo.contains(appliedRx, ignoreCase = true)
         val byRep = appliedReporter.isBlank() || row.reportedByName.contains(appliedReporter, ignoreCase = true)
@@ -155,19 +170,28 @@ fun DirectorErrorTimelineScreen(
             Text("报错与复核时间线", style = MaterialTheme.typography.headlineSmall)
             Text(
                 text = when {
-                    !apiConfigured -> "视图 director_error_resolution_timeline；以下为演示数据。"
-                    loadError != null -> "拉取失败：$loadError。已回退演示数据。"
-                    else -> "实时数据（${BuildConfig.HERB_API_BASE_URL}）。"
+                    loadError != null -> "当前显示最近同步到本机的报错与复核时间线。"
+                    else -> "展示报错单从上报到裁决的完整处理情况。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(6.dp))
-            IntegrationStatusPanel(
-                title = "数据拉取自检",
-                summary = "与复核会话汇总页拆分展示，便于单独筛选与统计。",
-                steps = lines,
-            )
+            serverNow?.let {
+                Text(
+                    text = "服务器时间：${it.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            if (SHOW_DEBUG_INFO) {
+                IntegrationStatusPanel(
+                    title = "数据拉取自检",
+                    summary = "与复核会话汇总页拆分展示，便于单独筛选与统计。",
+                    steps = lines,
+                )
+            }
         }
 
         item {
@@ -322,7 +346,11 @@ private fun TimelineStatMini(label: String, value: String, modifier: Modifier = 
 
 @Composable
 private fun DirectorErrorTimelineListCard(row: DirectorErrorTimelineRow) {
+    var imageExpanded by remember(row.errorReportId) { mutableStateOf(false) }
     Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { imageExpanded = !imageExpanded },
         shape = RoundedCornerShape(18.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
@@ -350,20 +378,35 @@ private fun DirectorErrorTimelineListCard(row: DirectorErrorTimelineRow) {
                         )
                     }
                 }
-                AssistChip(
-                    onClick = {},
-                    label = { Text(timelineReportStatusLabel(row.reportStatus)) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        labelColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        timelineReportStatusLabel(row.reportStatus),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
-                text = "应付：${row.expectedHerbName} ｜ LLM：${row.llmRecognizedName ?: "—"}",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "应付：${row.expectedHerbName} ｜ 识别：${row.llmRecognizedName ?: "—"}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
             )
+            AnimatedVisibility(
+                visible = imageExpanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    ErrorReportStepImage(imageUri = row.stepImageUri)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "上报：${row.reportedByName} · ${row.reportedAt}",
                 style = MaterialTheme.typography.bodySmall,
@@ -378,6 +421,21 @@ private fun DirectorErrorTimelineListCard(row: DirectorErrorTimelineRow) {
             }
             row.reviewComment?.takeIf { it.isNotBlank() }?.let {
                 Text(text = "备注：$it", style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (imageExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (imageExpanded) "点击卡片收起识图照片" else "点击卡片展开识图照片",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

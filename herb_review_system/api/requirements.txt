@@ -4,3 +4,8 @@ pydantic>=2.7.0
 pydantic-settings>=2.2.0
 SQLAlchemy>=2.0.0
 python-jose[cryptography]>=3.3.0
+requests>=2.28.0
+# 本地药材识别（HERB_LOCAL_MODEL_PATH）；与训练脚本一致建议 cu126/torch 2.x
+torch>=2.1.0
+torchvision>=0.16.0
+Pillow>=10.0.0

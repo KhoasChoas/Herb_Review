@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.AlertDialog
@@ -37,12 +39,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,16 +63,23 @@ import com.zhipu.herbreview.data.ReviewFlowStepDemo
 import com.zhipu.herbreview.data.ReviewPresetPrescriptionDemo
 import com.zhipu.herbreview.data.local.ReviewCompletionRepository
 import com.zhipu.herbreview.model.PharmacistSession
+import com.zhipu.herbreview.ui.ErrorReportStepImage
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
 import com.zhipu.herbreview.ui.integration.IntegrationOutcome
+import com.zhipu.herbreview.ui.formatErrorInboxColumn
 import com.zhipu.herbreview.ui.integration.IntegrationStatusPanel
 import com.zhipu.herbreview.ui.integration.IntegrationStepLine
 import com.zhipu.herbreview.network.HerbReviewRemote
 import com.zhipu.herbreview.network.toFlowSteps
 import com.zhipu.herbreview.network.toPresetDemo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
+import java.util.Base64
+
+private const val SHOW_DEBUG_INFO = false
 
 /**
  * 复核主流程（原型）：
@@ -81,6 +92,9 @@ fun ReviewHomeScreen(
     session: PharmacistSession,
     resumeSessionId: String? = null,
     onResumeSessionConsumed: () -> Unit = {},
+    /** Restart from archived result by session id. */
+    pendingRestartSessionId: String? = null,
+    onPendingRestartSessionConsumed: () -> Unit = {},
     /** From workbench search; <= 0 means none. */
     pendingStartPrescriptionId: Int = -1,
     onPendingStartPrescriptionConsumed: () -> Unit = {},
@@ -98,7 +112,39 @@ fun ReviewHomeScreen(
     var remoteRx by remember { mutableStateOf<ReviewPresetPrescriptionDemo?>(null) }
     var remoteRxId by remember { mutableStateOf<Int?>(null) }
     var remoteSessionId by remember { mutableStateOf<String?>(null) }
+    /** 正常完成/打回等结束时为 true，避免再 PATCH 挂起已结束的会话。 */
+    var reviewSessionFinishedCleanly by remember { mutableStateOf(false) }
     var remoteFlow by remember { mutableStateOf<List<ReviewFlowStepDemo>?>(null) }
+
+    val sidTracked by rememberUpdatedState(remoteSessionId)
+    val finishedTracked by rememberUpdatedState(reviewSessionFinishedCleanly)
+    val apiTracked by rememberUpdatedState(apiConfigured)
+
+    fun postNavAbandonSuspendNow() {
+        val sid = remoteSessionId ?: return
+        if (!apiConfigured || reviewSessionFinishedCleanly) return
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                HerbReviewRemote.ensureLoggedIn()
+                HerbReviewRemote.suspendSessionNavAbandon(sid)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            val sid = sidTracked
+            if (!apiTracked || sid.isNullOrBlank() || finishedTracked) return@onDispose
+            GlobalScope.launch(Dispatchers.IO) {
+                try {
+                    HerbReviewRemote.ensureLoggedIn()
+                    HerbReviewRemote.suspendSessionNavAbandon(sid)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
 
     var stepLogin by remember {
         mutableStateOf<IntegrationOutcome>(
@@ -120,6 +166,8 @@ fun ReviewHomeScreen(
             if (apiConfigured) IntegrationOutcome.Waiting else IntegrationOutcome.NotApplicable,
         )
     }
+    var captureRecognitionTip by remember { mutableStateOf<String?>(null) }
+    var captureSubmitting by remember { mutableStateOf(false) }
 
     LaunchedEffect(BuildConfig.HERB_API_BASE_URL) {
         if (!apiConfigured) {
@@ -178,6 +226,7 @@ fun ReviewHomeScreen(
             remoteRxId = s.prescriptionId
             remoteRx = rx.toPresetDemo()
             remoteSessionId = s.id
+            reviewSessionFinishedCleanly = false
             remoteFlow = s.toFlowSteps()
             val flowList = remoteFlow ?: emptyList()
             val isRecheckSession = s.notes.orEmpty().contains("parent_session_id=")
@@ -233,6 +282,37 @@ fun ReviewHomeScreen(
         }
     }
 
+    LaunchedEffect(pendingRestartSessionId, apiBootDone, apiConfigured) {
+        if (pendingRestartSessionId.isNullOrBlank()) return@LaunchedEffect
+        if (!apiConfigured) {
+            onPendingRestartSessionConsumed()
+            return@LaunchedEffect
+        }
+        if (!apiBootDone) return@LaunchedEffect
+        try {
+            HerbReviewRemote.ensureLoggedIn()
+            val s = HerbReviewRemote.fetchReviewSession(pendingRestartSessionId)
+            val dto = HerbReviewRemote.fetchPrescriptionById(s.prescriptionId)
+            remoteRxId = dto.id
+            remoteRx = dto.toPresetDemo()
+            remoteSessionId = null
+            remoteFlow = null
+            phase = 1
+            capturedCount = 0
+            bootFailure = null
+            stepRx = IntegrationOutcome.Ok(
+                "历史结果重新复核 · 处方 ${dto.prescriptionNo} · id=${dto.id} · ${dto.items.size} 味",
+            )
+            stepSession = IntegrationOutcome.Waiting
+            stepFinalize = IntegrationOutcome.Waiting
+        } catch (e: Exception) {
+            val msg = e.message ?: e.toString()
+            stepRx = IntegrationOutcome.Fail("从历史结果发起复核失败：$msg")
+        } finally {
+            onPendingRestartSessionConsumed()
+        }
+    }
+
     val useRemoteRx = remoteRx != null && bootFailure == null
     val rx = if (useRemoteRx) remoteRx!! else ReviewFlowDemoData.presetPrescription
     val demoFlow = ReviewFlowDemoData.simulatedRecognitionFlow
@@ -279,16 +359,18 @@ fun ReviewHomeScreen(
             .padding(16.dp)
             .verticalScroll(rootScroll),
     ) {
-        Text("复核（顺序识图 + ChatGLM3）", style = MaterialTheme.typography.headlineSmall)
+        Text("复核（顺序识图）", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
-        IntegrationStatusPanel(
-            title = "连接与接口自检",
-            summary = "绿灯图标＝该步已成功；红字＝失败说明；沙漏＝尚未执行。",
-            steps = integrationLines,
-            collapsible = apiConfigured,
-            initiallyCollapsed = true,
-        )
-        Spacer(Modifier.height(10.dp))
+        if (SHOW_DEBUG_INFO) {
+            IntegrationStatusPanel(
+                title = "连接与接口自检",
+                summary = "绿灯图标＝该步已成功；红字＝失败说明；沙漏＝尚未执行。",
+                steps = integrationLines,
+                collapsible = apiConfigured,
+                initiallyCollapsed = true,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         if (apiConfigured && !apiBootDone) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -300,7 +382,7 @@ fun ReviewHomeScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(
                 onClick = {},
-                label = { Text("模型：ChatGLM3") },
+                label = { Text("识别：服务端接入") },
                 colors = AssistChipDefaults.assistChipColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 ),
@@ -316,7 +398,7 @@ fun ReviewHomeScreen(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "流程：先选定处方 → 按清单顺序拍照 → LLM 识别与结果表。第 2 步已含流式识别演示卡片，后续可替换为真实 ChatGLM3 SSE。",
+            text = "流程：先选定处方 → 按清单顺序拍照 → 服务端识别与结果表。第 2 步含流式演示卡片，可按需对接真实流式识别接口。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -349,6 +431,7 @@ fun ReviewHomeScreen(
                                         HerbReviewRemote.ensureLoggedIn()
                                         val created = HerbReviewRemote.createReviewSession(remoteRxId!!)
                                         remoteSessionId = created.id
+                                        reviewSessionFinishedCleanly = false
                                         remoteFlow = created.toFlowSteps()
                                         stepFinalize = IntegrationOutcome.Waiting
                                         stepSession = IntegrationOutcome.Ok(
@@ -383,39 +466,88 @@ fun ReviewHomeScreen(
                         sessionId = remoteSessionId,
                         orderedRemoteFlow = remoteFlow,
                         canSubmitErrorReport = session.canSubmitErrorReport,
-                        onCaptureOne = {
+                        recognitionTip = captureRecognitionTip,
+                        isCapturing = captureSubmitting,
+                        onRefreshSession = {
+                            if (remoteSessionId != null && apiConfigured) {
+                                HerbReviewRemote.ensureLoggedIn()
+                                remoteFlow = HerbReviewRemote.fetchReviewSession(remoteSessionId!!).toFlowSteps()
+                            }
+                        },
+                        onCaptureOne = { imageBase64 ->
+                            if (captureSubmitting) return@PhaseCapture
                             if (capturedCount < captureTotal) {
                                 if (apiConfigured && remoteSessionId != null && remoteFlow != null) {
                                     val currentIdx = capturedCount + 1
                                     val expected = captureHerbNames.getOrNull(capturedCount)
                                     val demoStep = demoFlow.firstOrNull { it.stepIndex == currentIdx }
+                                    val sid = remoteSessionId!!
+                                    captureSubmitting = true
                                     scope.launch {
+                                        var shouldAdvance = true
                                         try {
                                             HerbReviewRemote.ensureLoggedIn()
-                                            val full = HerbReviewRemote.fetchReviewSession(remoteSessionId!!)
+                                            val full = HerbReviewRemote.fetchReviewSession(sid)
                                             val target = full.steps.firstOrNull { it.stepIndex == currentIdx }
                                             if (target != null) {
-                                                HerbReviewRemote.patchReviewStep(
-                                                    sessionId = remoteSessionId!!,
-                                                    stepId = target.id,
-                                                    recognizedName = demoStep?.llmRecognizedName ?: expected,
-                                                    matchStatus = demoStep?.matchStatus ?: "correct",
-                                                )
-                                                val refreshed = HerbReviewRemote.fetchReviewSession(remoteSessionId!!)
-                                                remoteFlow = refreshed.toFlowSteps()
+                                                if (!imageBase64.isNullOrBlank()) {
+                                                    val rec = HerbReviewRemote.recognizeHerbByImage(
+                                                        sessionId = sid,
+                                                        stepId = target.id,
+                                                        expectedHerbName = expected,
+                                                        imageBase64 = imageBase64,
+                                                    )
+                                                    captureRecognitionTip = buildString {
+                                                        append("识别：")
+                                                        append(rec.recognizedName ?: "未命中")
+                                                        val orig = rec.originalName?.trim().orEmpty()
+                                                        if (orig.isNotEmpty() && orig != rec.recognizedName) {
+                                                            append("（百度：$orig）")
+                                                        }
+                                                        rec.confidence?.let { append(" 置信度 ${"%.2f".format(it)}") }
+                                                    }
+                                                    val refreshed = HerbReviewRemote.fetchReviewSession(sid)
+                                                    remoteFlow = refreshed.toFlowSteps()
+                                                } else {
+                                                    val recognized = demoStep?.llmRecognizedName ?: expected
+                                                    val resolvedMatchStatus = if (recognized == expected) "correct" else "needs_review"
+                                                    HerbReviewRemote.patchReviewStep(
+                                                        sessionId = sid,
+                                                        stepId = target.id,
+                                                        recognizedName = recognized,
+                                                        matchStatus = resolvedMatchStatus,
+                                                        reviewerComment = "模拟拍摄回写",
+                                                    )
+                                                    val refreshed = HerbReviewRemote.fetchReviewSession(sid)
+                                                    remoteFlow = refreshed.toFlowSteps()
+                                                }
                                             }
-                                        } catch (_: Exception) {
-                                            // 保底：即使接口写入失败，演示流程也继续。
+                                        } catch (e: Exception) {
+                                            shouldAdvance = imageBase64.isNullOrBlank()
+                                            val msg = e.message ?: e.javaClass.simpleName
+                                            val timeoutLike =
+                                                msg.contains("timeout", ignoreCase = true) ||
+                                                    msg.contains("timed out", ignoreCase = true)
+                                            captureRecognitionTip = if (timeoutLike) {
+                                                "识别超时：网络较慢或服务响应慢，请重试当前步骤。"
+                                            } else {
+                                                "识别失败：$msg"
+                                            }
+                                            // 真实识别失败时停在当前步，方便重试；本地演示仍可继续。
                                         } finally {
-                                            if (capturedCount < captureTotal) capturedCount += 1
+                                            if (shouldAdvance && capturedCount < captureTotal) capturedCount += 1
+                                            captureSubmitting = false
                                         }
                                     }
                                 } else {
+                                    captureSubmitting = true
                                     if (capturedCount < captureTotal) capturedCount += 1
+                                    captureSubmitting = false
                                 }
                             }
                         },
                         onUndoOne = {
+                            captureRecognitionTip = null
                             if (capturedCount > 0) {
                                 if (apiConfigured && remoteSessionId != null && remoteFlow != null) {
                                     val undoIdx = capturedCount
@@ -425,11 +557,9 @@ fun ReviewHomeScreen(
                                             val full = HerbReviewRemote.fetchReviewSession(remoteSessionId!!)
                                             val target = full.steps.firstOrNull { it.stepIndex == undoIdx }
                                             if (target != null) {
-                                                HerbReviewRemote.patchReviewStep(
+                                                HerbReviewRemote.patchReviewStepUndoCapture(
                                                     sessionId = remoteSessionId!!,
                                                     stepId = target.id,
-                                                    recognizedName = null,
-                                                    matchStatus = "pending",
                                                 )
                                                 val refreshed = HerbReviewRemote.fetchReviewSession(remoteSessionId!!)
                                                 remoteFlow = refreshed.toFlowSteps()
@@ -446,6 +576,7 @@ fun ReviewHomeScreen(
                             }
                         },
                         onSkipToResult = {
+                            captureRecognitionTip = null
                             capturedCount = captureTotal
                             if (apiConfigured && remoteSessionId != null) {
                                 scope.launch {
@@ -453,6 +584,7 @@ fun ReviewHomeScreen(
                                     try {
                                         HerbReviewRemote.ensureLoggedIn()
                                         val fin = HerbReviewRemote.completeReviewSession(remoteSessionId!!)
+                                        reviewSessionFinishedCleanly = true
                                         stepFinalize = IntegrationOutcome.Ok("会话 ${fin.id} 状态=${fin.status}")
                                     } catch (e: Exception) {
                                         stepFinalize = IntegrationOutcome.Fail(e.message ?: e.toString())
@@ -468,6 +600,7 @@ fun ReviewHomeScreen(
                             }
                         },
                         onNext = {
+                            captureRecognitionTip = null
                             if (capturedCount >= captureTotal) {
                                 if (apiConfigured && remoteSessionId != null) {
                                     scope.launch {
@@ -475,6 +608,7 @@ fun ReviewHomeScreen(
                                         try {
                                             HerbReviewRemote.ensureLoggedIn()
                                             val fin = HerbReviewRemote.completeReviewSession(remoteSessionId!!)
+                                            reviewSessionFinishedCleanly = true
                                             stepFinalize = IntegrationOutcome.Ok("会话 ${fin.id} 状态=${fin.status}")
                                         } catch (e: Exception) {
                                             stepFinalize = IntegrationOutcome.Fail(e.message ?: e.toString())
@@ -497,6 +631,12 @@ fun ReviewHomeScreen(
                         apiConfigured = apiConfigured,
                         canSubmitErrorReport = session.canSubmitErrorReport,
                         finalizeOutcome = stepFinalize,
+                        onRefreshSteps = {
+                            if (remoteSessionId != null && apiConfigured) {
+                                HerbReviewRemote.ensureLoggedIn()
+                                remoteFlow = HerbReviewRemote.fetchReviewSession(remoteSessionId!!).toFlowSteps()
+                            }
+                        },
                         onReturnForRecheck = {
                             if (!apiConfigured || remoteSessionId == null) {
                                 stepFinalize = IntegrationOutcome.Fail("打回失败：当前无可打回的远程会话")
@@ -505,6 +645,7 @@ fun ReviewHomeScreen(
                                     try {
                                         HerbReviewRemote.ensureLoggedIn()
                                         val returned = HerbReviewRemote.returnSessionForRecheck(remoteSessionId!!)
+                                        reviewSessionFinishedCleanly = true
                                         stepSession = IntegrationOutcome.Ok(
                                             "已打回并挂起，已生成返工会话 ${returned.id.take(8)}…（${returned.steps.size} 条问题步骤）",
                                         )
@@ -531,11 +672,13 @@ fun ReviewHomeScreen(
                                         val cur = HerbReviewRemote.fetchReviewSession(remoteSessionId!!)
                                         if (cur.status != "completed") {
                                             val fin = HerbReviewRemote.completeReviewSession(remoteSessionId!!)
+                                            reviewSessionFinishedCleanly = true
                                             stepFinalize = IntegrationOutcome.Ok(
                                                 "会话 ${fin.id.take(8)}… 状态=${fin.status}",
                                             )
                                             archiveStatus = "completed"
                                         } else {
+                                            reviewSessionFinishedCleanly = true
                                             stepFinalize = IntegrationOutcome.Ok("会话已是 completed")
                                             archiveStatus = "completed"
                                         }
@@ -573,6 +716,7 @@ fun ReviewHomeScreen(
                             }
                         },
                         onStartNewReview = {
+                            postNavAbandonSuspendNow()
                             phase = 1
                             capturedCount = 0
                             remoteFlow = null
@@ -583,6 +727,7 @@ fun ReviewHomeScreen(
                             }
                         },
                         onExitWorkbench = {
+                            postNavAbandonSuspendNow()
                             phase = 1
                             capturedCount = 0
                             remoteFlow = null
@@ -620,7 +765,7 @@ private fun ReviewPhaseStepIndicator(phase: Int) {
         ReviewStepPill(
             stepIndex = 3,
             title = "结果表",
-            icon = { Icon(Icons.Outlined.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            icon = { Icon(Icons.AutoMirrored.Outlined.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp)) },
             state = stepState(phase, stepNumber = 3),
             modifier = Modifier.weight(1f),
         )
@@ -764,7 +909,7 @@ private fun PhaseStreamDemoPanel(apiConfigured: Boolean) {
     LaunchedEffect(Unit) {
         stream = ""
         val sample =
-            "【模拟流式】ChatGLM3 可对拍摄图像逐段输出药材名与简要依据；生产环境可对接 SSE 或 OpenAI 兼容流式端点。此处为本地演示。"
+            "【模拟流式】可对拍摄图像逐段输出药材名与简要依据；生产环境可对接 SSE 等流式端点。此处为本地演示。"
         for (i in sample.indices step 3) {
             delay(32)
             stream = sample.substring(0, (i + 3).coerceAtMost(sample.length))
@@ -779,7 +924,7 @@ private fun PhaseStreamDemoPanel(apiConfigured: Boolean) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (apiConfigured) {
-                    "已配置 API：后续可将本区域绑定到后端 ChatGLM3 流式识别通道。"
+                    "已配置 API：后续可将本区域绑定到后端流式识别通道。"
                 } else {
                     "未配置 herbApi.baseUrl：仅本地动画，不发起网络请求。"
                 },
@@ -798,6 +943,8 @@ private fun StepErrorReportAlertDialog(
     sessionId: String,
     onDismiss: () -> Unit,
     onSuccess: (sessionStepId: Int, successText: String, action: String) -> Unit,
+    /** 上报或修正成功后拉取最新会话步骤（更新挂起状态、识别字段等） */
+    onRefreshSession: suspend () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val sid = step.sessionStepId ?: return
@@ -808,6 +955,7 @@ private fun StepErrorReportAlertDialog(
 
     LaunchedEffect(sid) {
         reportDescription = ""
+        adjustedHerb = ""
         reportDialogError = null
     }
 
@@ -825,7 +973,7 @@ private fun StepErrorReportAlertDialog(
                     value = adjustedHerb,
                     onValueChange = { adjustedHerb = it; reportDialogError = null },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("直接修正为（可选）") },
+                    label = { Text("直接修正为（可选，留空则按处方应付名）") },
                     singleLine = true,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -845,14 +993,14 @@ private fun StepErrorReportAlertDialog(
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    enabled = !reportSubmitting && adjustedHerb.isNotBlank(),
+                    enabled = !reportSubmitting,
                     onClick = {
                         scope.launch {
                             reportSubmitting = true
                             reportDialogError = null
                             try {
                                 HerbReviewRemote.ensureLoggedIn()
-                                val adjusted = adjustedHerb.trim()
+                                val adjusted = adjustedHerb.trim().ifBlank { step.herbName }
                                 HerbReviewRemote.patchReviewStep(
                                     sessionId = sessionId,
                                     stepId = sid,
@@ -860,6 +1008,7 @@ private fun StepErrorReportAlertDialog(
                                     matchStatus = if (adjusted == step.herbName) "correct" else "needs_review",
                                     reviewerComment = "manual_fix from=${step.llmRecognizedName ?: "—"} to=$adjusted",
                                 )
+                                onRefreshSession()
                                 onSuccess(
                                     sid,
                                     "已直接修正并记录：${step.llmRecognizedName ?: "—"} → $adjusted",
@@ -888,6 +1037,7 @@ private fun StepErrorReportAlertDialog(
                                     stepId = sid,
                                     description = reportDescription.takeIf { it.isNotBlank() },
                                 )
+                                onRefreshSession()
                                 onSuccess(
                                     sid,
                                     "已提交工单 ER-${res.errorReportId}（${res.status}），该会话已挂起，等待报错台裁决",
@@ -926,11 +1076,15 @@ private fun PhaseCapture(
     sessionId: String?,
     orderedRemoteFlow: List<ReviewFlowStepDemo>?,
     canSubmitErrorReport: Boolean,
-    onCaptureOne: () -> Unit,
+    recognitionTip: String?,
+    isCapturing: Boolean,
+    onRefreshSession: suspend () -> Unit = {},
+    onCaptureOne: (String?) -> Unit,
     onUndoOne: () -> Unit,
     onSkipToResult: () -> Unit,
     onNext: () -> Unit,
 ) {
+    val context = LocalContext.current
     val lines = herbNames
     val nextLine = lines.getOrNull(capturedCount)
     val ordered = orderedRemoteFlow?.sortedBy { it.stepIndex }.orEmpty()
@@ -939,6 +1093,24 @@ private fun PhaseCapture(
     var reportTarget by remember { mutableStateOf<ReviewFlowStepDemo?>(null) }
     var reportedStepIds by remember { mutableStateOf(setOf<Int>()) }
     var lastReportSuccess by remember { mutableStateOf<String?>(null) }
+    var selectedImageBase64 by remember { mutableStateOf<String?>(null) }
+    var selectedImageName by remember { mutableStateOf<String?>(null) }
+    var imagePickError by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) {
+            return@rememberLauncherForActivityResult
+        }
+        val b64 = encodeImageToBase64(context, uri)
+        if (b64 == null) {
+            imagePickError = "图片读取失败，请重试"
+            selectedImageBase64 = null
+            selectedImageName = null
+        } else {
+            selectedImageBase64 = b64
+            selectedImageName = uri.lastPathSegment
+            imagePickError = null
+        }
+    }
 
     Column(Modifier.fillMaxWidth()) {
         Text("第 2 步：顺序拍照识图", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -958,6 +1130,14 @@ private fun PhaseCapture(
         LinearProgressIndicator(progress = { progressRatio }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(10.dp))
 
+        CaptureCurrentStepCard(
+            nextLine = nextLine,
+            currentStep = currentStep,
+            capturedCount = capturedCount,
+            totalCount = lines.size,
+        )
+        Spacer(Modifier.height(10.dp))
+
         val sid = currentStep?.sessionStepId
         val canReportStep =
             apiConfigured &&
@@ -965,7 +1145,7 @@ private fun PhaseCapture(
                 sid != null &&
                 canSubmitErrorReport &&
                 sid !in reportedStepIds &&
-                currentStep?.hasErrorReport == false
+                currentStep.hasErrorReport == false
         if (lastReportSuccess != null) {
             Text(
                 lastReportSuccess!!,
@@ -974,33 +1154,84 @@ private fun PhaseCapture(
             )
             Spacer(Modifier.height(6.dp))
         }
+        if (!recognitionTip.isNullOrBlank()) {
+            Text(
+                recognitionTip,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
         if (canReportStep) {
-            TextButton(onClick = { reportTarget = currentStep }) {
+            TextButton(
+                onClick = { reportTarget = currentStep },
+                enabled = !isCapturing,
+            ) {
                 Text("上报当前步识别问题")
             }
             Spacer(Modifier.height(4.dp))
         }
 
+        if (apiConfigured && !sessionId.isNullOrBlank()) {
+            OutlinedButton(
+                onClick = {
+                    picker.launch("image/*")
+                },
+                enabled = nextLine != null && !isCapturing,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(if (selectedImageBase64 == null) "选择当前药材照片（真实识别）" else "已选照片，重新选择")
+            }
+            if (!selectedImageName.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "当前照片：${selectedImageName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!imagePickError.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    imagePickError!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
         Button(
-            onClick = onCaptureOne,
-            enabled = nextLine != null,
+            onClick = {
+                onCaptureOne(selectedImageBase64)
+                selectedImageBase64 = null
+                selectedImageName = null
+            },
+            enabled = nextLine != null && !isCapturing,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Icon(Icons.Default.CameraAlt, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = if (nextLine != null) {
-                    "模拟拍摄：$nextLine"
-                } else {
-                    "已完成全部拍摄"
-                },
-            )
+            if (isCapturing) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("识别中，请稍候…")
+            } else {
+                Icon(Icons.Default.CameraAlt, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (nextLine != null) {
+                        if (apiConfigured && !sessionId.isNullOrBlank()) "拍摄并识别：$nextLine" else "模拟拍摄：$nextLine"
+                    } else {
+                        "已完成全部拍摄"
+                    },
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
             onClick = onUndoOne,
-            enabled = capturedCount > 0,
+            enabled = capturedCount > 0 && !isCapturing,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
         ) {
@@ -1009,6 +1240,7 @@ private fun PhaseCapture(
         Spacer(Modifier.height(8.dp))
         FilledTonalButton(
             onClick = onSkipToResult,
+            enabled = !isCapturing,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
         ) {
@@ -1017,7 +1249,7 @@ private fun PhaseCapture(
         Spacer(Modifier.height(8.dp))
         TextButton(
             onClick = onNext,
-            enabled = capturedCount >= lines.size,
+            enabled = capturedCount >= lines.size && !isCapturing,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("进入结果表")
@@ -1037,7 +1269,17 @@ private fun PhaseCapture(
         ) {
             lines.forEachIndexed { idx, herbName ->
                 val status = when {
-                    idx < capturedCount -> "已拍摄（模拟）"
+                    idx < capturedCount -> {
+                        val remote = ordered.getOrNull(idx)
+                        when (remote?.matchStatus) {
+                            "correct" -> "已识别 · 一致"
+                            "incorrect" -> "已识别 · 不符"
+                            "needs_review" -> "已识别 · 待确认"
+                            "pending" -> "已拍摄 · 待识别"
+                            else -> "已拍摄"
+                        }
+                    }
+                    idx == capturedCount && isCapturing -> "识别中…"
                     idx == capturedCount -> "当前待拍"
                     else -> "待拍摄"
                 }
@@ -1077,6 +1319,7 @@ private fun PhaseCapture(
                 }
                 reportTarget = null
             },
+            onRefreshSession = onRefreshSession,
         )
     }
 }
@@ -1088,6 +1331,7 @@ private fun PhaseResultTable(
     apiConfigured: Boolean,
     canSubmitErrorReport: Boolean,
     finalizeOutcome: IntegrationOutcome,
+    onRefreshSteps: suspend () -> Unit = {},
     onReturnForRecheck: () -> Unit,
     onFinishAndArchive: () -> Unit,
     onStartNewReview: () -> Unit,
@@ -1113,7 +1357,7 @@ private fun PhaseResultTable(
             Text("第 3 步：识别结果与人工复核", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "远程会话下可对单步「上报识别错误」，写入 error_reports 并在报错台可见；离线演示数据无步骤 id 时不显示按钮。",
+                text = "「上报识别错误」在本表左侧操作；「人工复核/操作」仅展示报错台返回的裁决（确认错误、驳回错误、修正药名等）与处理人，无单独操作项。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1130,6 +1374,11 @@ private fun PhaseResultTable(
                 summary = summary,
                 sessionId = sessionId,
                 finalizeOutcome = finalizeOutcome,
+            )
+            Spacer(Modifier.height(10.dp))
+            ReviewOutcomeHintCard(
+                summary = summary,
+                hasRemainingIssues = hasRemainingIssues,
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1219,10 +1468,14 @@ private fun PhaseResultTable(
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        text = manualReviewCell(step),
+                        text = errorInboxColumnText(step),
                         modifier = Modifier.weight(0.37f),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (!step.errorInboxDecision.isNullOrBlank()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
             }
@@ -1269,6 +1522,7 @@ private fun PhaseResultTable(
                 }
                 reportTarget = null
             },
+            onRefreshSession = onRefreshSteps,
         )
     }
 }
@@ -1288,6 +1542,91 @@ private data class ReviewResultSummary(
             val needsReview = steps.count { it.matchStatus == "needs_review" }
             val pending = steps.count { it.matchStatus == "pending" }
             return ReviewResultSummary(total, correct, incorrect, needsReview, pending)
+        }
+    }
+}
+
+@Composable
+private fun CaptureCurrentStepCard(
+    nextLine: String?,
+    currentStep: ReviewFlowStepDemo?,
+    capturedCount: Int,
+    totalCount: Int,
+) {
+    val title = when {
+        nextLine == null -> "当前步骤已完成"
+        else -> "当前待复核药材"
+    }
+    val subtitle = when {
+        nextLine == null -> "已完成 $totalCount / $totalCount，可进入结果表查看汇总。"
+        currentStep != null && !currentStep.llmRecognizedName.isNullOrBlank() ->
+            "第 ${currentStep.stepIndex} 味 · 处方药材 ${currentStep.herbName} · 当前识别 ${currentStep.llmRecognizedName}"
+        else -> "第 ${capturedCount + 1} 味 · 请核对并拍摄 $nextLine"
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            currentStep?.imageUri?.let { imageUri ->
+                Spacer(Modifier.height(10.dp))
+                ErrorReportStepImage(
+                    imageUri = imageUri,
+                    contentDescription = "当前步骤识图样例",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewOutcomeHintCard(
+    summary: ReviewResultSummary,
+    hasRemainingIssues: Boolean,
+) {
+    val title: String
+    val detail: String
+    val container = if (hasRemainingIssues) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val content = if (hasRemainingIssues) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    if (hasRemainingIssues) {
+        val issueCount = summary.incorrect + summary.needsReview + summary.pending
+        title = "建议先处理问题项"
+        detail = "当前还有 $issueCount 项未闭环，建议先筛选“问题/待识别”并决定是否打回返工。"
+    } else {
+        title = "可以完成并归档"
+        detail = "当前步骤均已闭环，可直接完成归档，并在“我的 · 复核历史”中留下记录。"
+    }
+    Surface(
+        color = container.copy(alpha = 0.88f),
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = content)
+            Spacer(Modifier.height(4.dp))
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = content)
         }
     }
 }
@@ -1483,23 +1822,14 @@ private fun recognitionCell(step: ReviewFlowStepDemo): String {
     return "$base（${matchStatusLabel(step.matchStatus)}）"
 }
 
-private fun manualReviewCell(step: ReviewFlowStepDemo): String {
-    if (step.reviewDecision != null) {
-        val parts = mutableListOf<String>()
-        parts.add(decisionLabel(step.reviewDecision))
-        step.reviewerName?.let { parts.add("复核：$it") }
-        step.reviewAgreedHerbName?.takeIf { it.isNotBlank() }?.let { parts.add("采纳 $it") }
-        step.reviewComment?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
-        return parts.joinToString("｜")
-    }
-    return when {
-        step.matchStatus == "incorrect" && !step.hasErrorReport -> "待人工复核（未提交报错）"
-        step.matchStatus == "incorrect" && step.hasErrorReport -> "待人工复核（已提交报错）"
-        step.matchStatus == "needs_review" -> "待人工确认"
-        step.matchStatus == "pending" -> "—"
-        else -> "—"
-    }
-}
+/** 「人工复核/操作」列：仅展示报错台对应该步骤的裁决与处理人（数据来自 GET review-sessions 附加字段）。 */
+private fun errorInboxColumnText(step: ReviewFlowStepDemo): String = formatErrorInboxColumn(
+    decision = step.errorInboxDecision,
+    agreedHerbName = step.errorInboxAgreedHerbName,
+    reviewerName = step.errorInboxReviewerName,
+    inboxComment = step.errorInboxComment,
+    awaiting = step.errorInboxAwaiting,
+)
 
 private fun matchStatusLabel(status: String): String = when (status) {
     "correct" -> "一致"
@@ -1509,11 +1839,51 @@ private fun matchStatusLabel(status: String): String = when (status) {
     else -> status
 }
 
-private fun decisionLabel(decision: String?): String = when (decision) {
-    "confirm_error" -> "确认有误"
-    "reject_error" -> "驳回"
-    "adjust_recognition" -> "采纳药名"
-    else -> decision ?: "—"
+private fun encodeImageToBase64(context: android.content.Context, uri: android.net.Uri): String? {
+    return try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val sourceBytes = input.readBytes()
+            if (sourceBytes.isEmpty()) return@use null
+
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
+
+            // 防止大图直接解码导致内存和上传体积过大：先按采样率解码，再按最长边缩放。
+            val maxDecodeEdge = 1600
+            var sample = 1
+            while ((bounds.outWidth / sample) > maxDecodeEdge || (bounds.outHeight / sample) > maxDecodeEdge) {
+                sample *= 2
+            }
+            val decodeOps = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sample.coerceAtLeast(1)
+                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            }
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, decodeOps)
+                ?: return@use null
+
+            val targetMaxEdge = 1280
+            val maxEdge = maxOf(decoded.width, decoded.height)
+            val toUpload = if (maxEdge > targetMaxEdge) {
+                val ratio = targetMaxEdge.toFloat() / maxEdge.toFloat()
+                val nw = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val nh = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                android.graphics.Bitmap.createScaledBitmap(decoded, nw, nh, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val out = java.io.ByteArrayOutputStream()
+            val ok = toUpload.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            val resultBytes = out.toByteArray()
+            toUpload.recycle()
+            if (!ok || resultBytes.isEmpty()) null else Base64.getEncoder().encodeToString(resultBytes)
+        }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 @Preview(showBackground = true, showSystemUi = true, name = "Review Home")

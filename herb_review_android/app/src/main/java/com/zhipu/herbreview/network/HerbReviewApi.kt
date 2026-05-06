@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.network
 
+import com.google.gson.JsonObject
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.PATCH
@@ -8,8 +9,14 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface HerbReviewApi {
+    @GET("health")
+    suspend fun health(): HealthDto
+
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): TokenDto
+
+    @GET("auth/me")
+    suspend fun me(): MeDto
 
     @GET("prescriptions")
     suspend fun listPrescriptions(
@@ -38,7 +45,7 @@ interface HerbReviewApi {
     suspend fun patchSessionStep(
         @Path("sessionId") sessionId: String,
         @Path("stepId") stepId: Int,
-        @Body body: SessionStepPatchDto,
+        @Body body: JsonObject,
     ): SessionStepDto
 
     @POST("review-sessions/{sessionId}/steps/{stepId}/error-report")
@@ -92,4 +99,9 @@ interface HerbReviewApi {
         @Path("reportId") reportId: Int,
         @Body body: ErrorReportReviewCreateDto,
     ): DirectorErrorTimelineDto
+
+    @POST("recognition/herb")
+    suspend fun recognizeHerb(
+        @Body body: HerbRecognitionRequestDto,
+    ): HerbRecognitionResponseDto
 }

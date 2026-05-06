@@ -86,7 +86,7 @@ class ReviewSession(Base):
         nullable=False,
     )
     status: Mapped[str] = mapped_column(Text, nullable=False, default="draft")
-    llm_model_name: Mapped[str | None] = mapped_column(Text, nullable=True, default="ChatGLM3")
+    llm_model_name: Mapped[str | None] = mapped_column(Text, nullable=True, default="default")
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)

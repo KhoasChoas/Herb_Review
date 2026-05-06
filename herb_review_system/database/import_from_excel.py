@@ -6,12 +6,18 @@
   python import_from_excel.py --excel-dir "D:/data/Excel" --db ../data/herb_review.db
 
 依赖: pandas, openpyxl
+
+说明:
+  - 同一张处方内若出现重复 herb_name，导入时仅保留首次出现的一条，不合并用量。
+  - prescriptions.herb_kind_count 会按去重后的实际条数回写。
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
+import secrets
 import sqlite3
 import sys
 import uuid
@@ -20,6 +26,9 @@ from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
+
+_PBKDF2_PREFIX = "pbkdf2_sha256"
+_PBKDF2_ITERATIONS = 120_000
 
 
 def _project_root() -> Path:
@@ -65,6 +74,21 @@ def _is_department_director(job_title: str | None) -> int:
     if re.search(r"科主任", t):
         return 1
     return 0
+
+
+def _hash_password_credential(raw_password: str | None) -> str | None:
+    if not raw_password:
+        return None
+    if raw_password.startswith(f"{_PBKDF2_PREFIX}$"):
+        return raw_password
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        raw_password.encode("utf-8"),
+        salt.encode("utf-8"),
+        _PBKDF2_ITERATIONS,
+    ).hex()
+    return f"{_PBKDF2_PREFIX}${_PBKDF2_ITERATIONS}${salt}${digest}"
 
 
 def discover_excel_files(excel_dir: Path) -> tuple[Path, Path, Path]:
@@ -199,7 +223,7 @@ def import_pharmacists(conn: sqlite3.Connection, path: Path) -> int:
                 _normalize_str(r.get("职称")),
                 job,
                 _normalize_str(r.get("科室")),
-                _normalize_str(r.get("密码")),
+                _hash_password_credential(_normalize_str(r.get("密码"))),
                 _is_department_director(job),
             ),
         )
@@ -288,8 +312,18 @@ def import_prescriptions(conn: sqlite3.Connection, path: Path) -> tuple[int, int
     for it in items:
         grouped[str(it["prescription_no"])].append(it)
     normalized_items: list[dict] = []
+    deduped_count_by_rx: dict[str, int] = {}
     for rx_no, lst in grouped.items():
-        for i, it in enumerate(lst, start=1):
+        seen_herbs: set[str] = set()
+        deduped: list[dict] = []
+        for it in lst:
+            herb = str(it["herb_name"])
+            if herb in seen_herbs:
+                continue
+            seen_herbs.add(herb)
+            deduped.append(it)
+        deduped_count_by_rx[rx_no] = len(deduped)
+        for i, it in enumerate(deduped, start=1):
             normalized_items.append({**it, "line_no": i})
 
     cur = conn.cursor()
@@ -320,7 +354,7 @@ def import_prescriptions(conn: sqlite3.Connection, path: Path) -> tuple[int, int
                 h["phone"],
                 h["diagnosis"],
                 h["prescribed_at"],
-                h["herb_kind_count"],
+                deduped_count_by_rx.get(h["prescription_no"], h["herb_kind_count"]),
                 h["drug_fee"],
                 h["injection_fee"],
                 h["prescribing_doctor"],
@@ -368,7 +402,7 @@ def seed_demo_session(conn: sqlite3.Connection) -> None:
     cur.execute(
         """
         INSERT INTO review_sessions (id, prescription_id, created_by_pharmacist_id, status, llm_model_name, notes)
-        VALUES (?, ?, ?, 'completed', 'ChatGLM3', ?)
+        VALUES (?, ?, ?, 'completed', 'default', ?)
         """,
         (sid, rx_id, pid, "导入后自动生成的演示会话（可删除）"),
     )

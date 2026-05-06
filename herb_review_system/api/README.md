@@ -7,6 +7,7 @@
 - **认证**：`POST /api/v1/auth/login` 签发 JWT；开发环境可配合 `X-Dev-Pharmacist-Id`（见 `.env.example`）
 - **业务**：处方检索与详情（含**全量**药材行）、复核会话创建（自动为每味药生成 `session_steps` 占位）、步骤 PATCH、科主任汇总只读接口
 - **分析接口**：`director_work_overview` 与 `director_error_resolution_timeline` 都已开放只读 API
+- **识图落盘**：`POST /api/v1/recognition/herb` 成功后会把本次上传的图写入本地目录（默认 `herb_review_system/data/herb_step_images/`，可用环境变量 **`HERB_STEP_IMAGE_DIR`** 改为本机任意路径），目录按 `YYYY/MM/DD` 分层；同一步再次识别时会替换旧图并清理旧文件。`session_steps.image_uri` 保存为 **`/static/herb-step-images/<年>/<月>/<日>/<文件名>`**；同一进程内已挂载静态文件，浏览器或 App 可用 **`http(s)://<主机>:<端口>/static/herb-step-images/<年>/<月>/<日>/<文件名>`** 访问（App 会按 `herbApi.baseUrl` 自动拼主机）。
 
 ## 快速启动
 
@@ -24,6 +25,20 @@ python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 确保已存在数据库文件（可先运行 `database/import_from_excel.py`）。
 
 可选：若要用 `fastapi.testclient` 做本地冒烟测试，请额外安装 `httpx`（`pip install httpx`）。
+
+若本地图片目录积累了历史孤儿文件，可先做预览扫描：
+
+```bash
+cd herb_review_system/api
+python scripts/cleanup_step_images.py
+```
+
+确认输出里的 `orphan_files` 无误后，再执行实际删除：
+
+```bash
+cd herb_review_system/api
+python scripts/cleanup_step_images.py --apply --prune-empty-dirs
+```
 
 ## 上线预留
 

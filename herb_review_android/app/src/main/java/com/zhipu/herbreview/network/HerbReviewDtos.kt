@@ -12,6 +12,24 @@ data class TokenDto(
     @SerializedName("token_type") val tokenType: String?,
 )
 
+data class PharmacistBriefDto(
+    @SerializedName("id") val id: Int,
+    @SerializedName("employee_id") val employeeId: String,
+    @SerializedName("full_name") val fullName: String,
+    @SerializedName("department") val department: String? = null,
+    @SerializedName("job_title") val jobTitle: String? = null,
+    @SerializedName("is_department_director") val isDepartmentDirector: Int = 0,
+)
+
+data class MeDto(
+    @SerializedName("pharmacist") val pharmacist: PharmacistBriefDto,
+)
+
+data class HealthDto(
+    @SerializedName("status") val status: String,
+    @SerializedName("server_time") val serverTime: String? = null,
+)
+
 data class PageMetaDto(
     @SerializedName("total") val total: Int,
     @SerializedName("limit") val limit: Int,
@@ -56,7 +74,7 @@ data class CreateReviewSessionDto(
     @SerializedName("prescription_id") val prescriptionId: Int,
     @SerializedName("notes") val notes: String? = null,
     @SerializedName("status") val status: String = "in_progress",
-    @SerializedName("llm_model_name") val llmModelName: String? = "ChatGLM3",
+    @SerializedName("llm_model_name") val llmModelName: String? = "default",
 )
 
 data class SessionStepDto(
@@ -67,19 +85,19 @@ data class SessionStepDto(
     @SerializedName("image_uri") val imageUri: String?,
     @SerializedName("llm_recognized_name") val llmRecognizedName: String?,
     @SerializedName("llm_confidence") val llmConfidence: Double?,
+    @SerializedName("llm_raw_response") val llmRawResponse: String? = null,
     @SerializedName("match_status") val matchStatus: String,
     @SerializedName("reviewer_comment") val reviewerComment: String?,
-)
-
-data class SessionStepPatchDto(
-    @SerializedName("llm_recognized_name") val llmRecognizedName: String? = null,
-    @SerializedName("match_status") val matchStatus: String? = null,
-    @SerializedName("reviewer_comment") val reviewerComment: String? = null,
-    @SerializedName("image_uri") val imageUri: String? = null,
+    @SerializedName("error_inbox_awaiting") val errorInboxAwaiting: Boolean = false,
+    @SerializedName("error_inbox_decision") val errorInboxDecision: String? = null,
+    @SerializedName("error_inbox_agreed_herb_name") val errorInboxAgreedHerbName: String? = null,
+    @SerializedName("error_inbox_comment") val errorInboxComment: String? = null,
+    @SerializedName("error_inbox_reviewer_name") val errorInboxReviewerName: String? = null,
 )
 
 data class SessionStatusPatchDto(
     @SerializedName("status") val status: String,
+    @SerializedName("notes") val notes: String? = null,
 )
 
 data class ReviewSessionDto(
@@ -134,6 +152,7 @@ data class DirectorErrorTimelineDto(
     @SerializedName("reported_at") val reportedAt: String?,
     @SerializedName("report_status") val reportStatus: String?,
     @SerializedName("step_index") val stepIndex: Int?,
+    @SerializedName("step_image_uri") val stepImageUri: String? = null,
     @SerializedName("expected_herb_name") val expectedHerbName: String?,
     @SerializedName("llm_recognized_name") val llmRecognizedName: String?,
     @SerializedName("reported_by_name") val reportedByName: String?,
@@ -159,4 +178,26 @@ data class SessionStepErrorReportBodyDto(
 data class ErrorReportCreatedDto(
     @SerializedName("error_report_id") val errorReportId: Int,
     @SerializedName("status") val status: String,
+)
+
+data class HerbRecognitionRequestDto(
+    @SerializedName("session_id") val sessionId: String,
+    @SerializedName("step_id") val stepId: Int,
+    @SerializedName("expected_herb_name") val expectedHerbName: String? = null,
+    @SerializedName("image_base64") val imageBase64: String,
+)
+
+data class HerbRecognitionCandidateDto(
+    @SerializedName("name") val name: String,
+    @SerializedName("mapped_name") val mappedName: String? = null,
+    @SerializedName("score") val score: Double,
+)
+
+data class HerbRecognitionResponseDto(
+    @SerializedName("provider") val provider: String?,
+    @SerializedName("recognized_name") val recognizedName: String?,
+    @SerializedName("original_name") val originalName: String? = null,
+    @SerializedName("confidence") val confidence: Double?,
+    @SerializedName("match_status") val matchStatus: String?,
+    @SerializedName("candidates") val candidates: List<HerbRecognitionCandidateDto> = emptyList(),
 )

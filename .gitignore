@@ -21,3 +21,8 @@ AdvertiseGen/
 # Herb review: local secrets & DB
 herb_review_system/api/.env
 herb_review_system/data/*.db
+herb_review_system/data/herb_step_images/
+
+# Local herb classifier: training outputs & venv (scripts/sources are tracked)
+herb_review_system/local_herb_classifier/runs/
+herb_review_system/local_herb_classifier/.venv/

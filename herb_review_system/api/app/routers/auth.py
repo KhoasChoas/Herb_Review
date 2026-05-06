@@ -7,7 +7,7 @@ from app.deps import CurrentPharmacist, DbSession
 from app.models import Pharmacist
 from app.schemas.auth import LoginRequest, MeResponse, TokenResponse
 from app.schemas.pharmacist import PharmacistBrief
-from app.security import create_access_token
+from app.security import create_access_token, verify_password
 
 router = APIRouter()
 
@@ -18,7 +18,7 @@ def login(db: DbSession, body: LoginRequest) -> TokenResponse:
     if p is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown employee_id")
 
-    if p.password_credential is None or p.password_credential != body.password:
+    if not verify_password(body.password, p.password_credential):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password")
 
     token = create_access_token(str(p.id))

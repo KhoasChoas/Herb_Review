@@ -21,13 +21,13 @@
 
 ```
 Android APP
-    │  HTTPS (JSON) + 可选 WSS/SSE (ChatGLM3 流式)
+    │  HTTPS (JSON) + 可选 WSS/SSE（流式识别）
     ▼
 API 网关（鉴权、限流、审计）
     │
     ├── 业务服务：处方、复核会话、步骤、报错、推送、科主任报表
     │
-    ├── 推理适配层：ChatGLM3（本机 vLLM / HF / 自建网关，与 APP 解耦）
+    ├── 识别/推理适配层（本机服务或第三方 API，与 APP 解耦）
     │
     └── 关系型 DB（主存） + 对象存储（处方/复核图片）
 ```
@@ -106,10 +106,10 @@ API 网关（鉴权、限流、审计）
 - `POST /review-sessions/{id}/steps/{stepId}/report-error` → `error_reports`
 - `POST /error-reports/{id}/reviews` → `error_report_reviews`，并更新 `error_reports.status`
 
-### 4.4 ChatGLM3
+### 4.4 识别与可选对话
 
-- `POST /chat/completions` 或 `GET /chat/stream?...`（SSE）  
-- 服务端组装 prompt：处方上下文 + 当前 step 应付药名 + 图像特征/多模态输入（取决于部署形态）
+- 药材识别：`POST /recognition/herb` 等（与当前实现一致，可对接植物识别等后端）。
+- 若需流式说明或辅助对话：可另设 `POST /chat/completions` 或 SSE（按需扩展）。
 
 ### 4.5 科主任
 

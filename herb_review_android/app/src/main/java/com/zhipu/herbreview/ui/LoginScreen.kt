@@ -7,13 +7,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,18 +27,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zhipu.herbreview.model.PharmacistSession
+import com.zhipu.herbreview.network.HerbReviewRemote
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
+import kotlinx.coroutines.launch
 
-/**
- * 原型登录：后续对接本地 Room / 服务端校验（与 Excel 工号、密码一致）。
- * 「演示：科主任」用于在没有导入数据时预览科主任入口。
- */
 @Composable
 fun LoginScreen(
     onLoggedIn: (PharmacistSession) -> Unit,
 ) {
     var employeeId by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var loading by rememberSaveable { mutableStateOf(false) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -48,7 +51,7 @@ fun LoginScreen(
         Text("中草药智能复核", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Android 客户端 · ChatGLM3 能力由后续后端接入",
+            "请输入账号密码登录",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -73,35 +76,41 @@ fun LoginScreen(
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = {
-                val id = employeeId.trim().ifBlank { "demo" }
-                onLoggedIn(
-                    PharmacistSession(
-                        employeeId = id,
-                        displayName = "药师（$id）",
-                        isDepartmentDirector = false,
-                        canSubmitErrorReport = true,
-                    ),
-                )
+                if (loading) return@Button
+                val eid = employeeId.trim()
+                if (eid.isBlank() || password.isBlank()) {
+                    errorText = "请输入工号和密码"
+                    return@Button
+                }
+                if (!HerbReviewRemote.isConfigured()) {
+                    errorText = "API 未配置，无法登录"
+                    return@Button
+                }
+                scope.launch {
+                    loading = true
+                    errorText = null
+                    try {
+                        val s = HerbReviewRemote.loginWithPassword(eid, password)
+                        onLoggedIn(s)
+                    } catch (e: Exception) {
+                        errorText = e.message ?: "登录失败"
+                    } finally {
+                        loading = false
+                    }
+                }
             },
             modifier = Modifier.fillMaxWidth(),
+            enabled = !loading,
         ) {
-            Text("登录（原型：不校验密码）")
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Text("登录")
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        TextButton(
-            onClick = {
-                onLoggedIn(
-                    PharmacistSession(
-                        employeeId = "director-demo",
-                        displayName = "药剂科主任（演示）",
-                        isDepartmentDirector = true,
-                        canSubmitErrorReport = true,
-                    ),
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("演示：科主任账号")
+        errorText?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

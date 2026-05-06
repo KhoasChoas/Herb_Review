@@ -40,4 +40,4 @@ gradlew.bat assembleDebug
 - 底部导航：工作台、复核、报错台、我的
 - 科主任在「我的」中进入「工作分析」占位页
 
-后续可接入：Room（复制/同步 SQLite）、相机与相册、Retrofit + ChatGLM3 流式接口等。
+后续可接入：Room（复制/同步 SQLite）、相机与相册、Retrofit + 流式识别接口等。

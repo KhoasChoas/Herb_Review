@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.zhipu.herbreview.model.PharmacistSession
 import com.zhipu.herbreview.network.DirectorErrorTimelineDto
 import com.zhipu.herbreview.network.HerbReviewRemote
+import com.zhipu.herbreview.ui.ErrorReportStepImage
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
 import kotlinx.coroutines.launch
 
@@ -346,10 +347,22 @@ private fun ErrorReportDetailDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(8.dp))
+                Text("应付（处方应付名）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    "应付：${row.expectedHerbName ?: "—"} · 识别：${row.llmRecognizedName ?: "—"}",
-                    style = MaterialTheme.typography.bodySmall,
+                    row.expectedHerbName ?: "—",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                Spacer(Modifier.height(8.dp))
+                Text("识别（系统/模型结果）", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    row.llmRecognizedName ?: "—",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(10.dp))
+                ErrorReportStepImage(imageUri = row.stepImageUri)
                 if (!row.description.isNullOrBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text("说明", style = MaterialTheme.typography.labelMedium)

@@ -266,7 +266,7 @@ fun WorkbenchScreen(
         if (apiConfigured && !summaryLoading && summaryError == null) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "挂起队列（报错挂起 / 打回返工）：${suspendedItems.size} 条 · 从后台回到本页会自动刷新",
+                text = "挂起队列（报错挂起 / 切换挂起 / 打回返工）：${suspendedItems.size} 条 · 从后台回到本页会自动刷新",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -774,19 +774,23 @@ private data class HistorySessionItem(
     val parentSessionId: String? = null,
     val issueStepIndexes: String? = null,
     val isSuspendedByError: Boolean = false,
+    /** draft + suspended_pending_error（不含仅切换挂起） */
+    val isErrorReportSuspend: Boolean = false,
     val isRecheckSession: Boolean = false,
+    val isSuspendedByNavAbandon: Boolean = false,
 )
 
 private fun HistorySessionItem.suspendedQueueTypeLabel(): String =
     when {
-        isSuspendedByError -> "报错挂起"
         isRecheckSession -> "打回返工"
+        isSuspendedByNavAbandon -> "切换挂起"
+        isSuspendedByError -> "报错挂起"
         else -> "待继续"
     }
 
 private fun HistorySessionItem.matchesSuspendedTypeFilter(filter: String): Boolean =
     when (filter) {
-        "error" -> isSuspendedByError
+        "error" -> isErrorReportSuspend
         "recheck" -> isRecheckSession
         else -> true
     }
@@ -1242,7 +1246,10 @@ private fun ReviewSessionDto.toHistorySessionItem(): HistorySessionItem {
     val suspendedTag = susp == "1" || (susp?.equals("true", ignoreCase = true) == true)
     val notesBlob = notes.orEmpty()
     val suspendedLoose = notesBlob.contains("suspended_pending_error")
+    val navAbandonLoose = notesBlob.contains("suspended_nav_abandon")
     val st = (status ?: "").ifBlank { "unknown" }
+    val hasErrorSuspend = st == "draft" && (suspendedTag || suspendedLoose)
+    val hasNavSuspendOnly = st == "draft" && navAbandonLoose && !hasErrorSuspend
     return HistorySessionItem(
         id = id.ifBlank { "unknown" },
         prescriptionId = prescriptionId,
@@ -1252,8 +1259,10 @@ private fun ReviewSessionDto.toHistorySessionItem(): HistorySessionItem {
         stepCount = runCatching { steps.size }.getOrElse { 0 },
         parentSessionId = parent,
         issueStepIndexes = issues,
-        isSuspendedByError = st == "draft" && (suspendedTag || suspendedLoose),
+        isSuspendedByError = hasErrorSuspend || hasNavSuspendOnly,
+        isErrorReportSuspend = hasErrorSuspend,
         isRecheckSession = !parent.isNullOrBlank(),
+        isSuspendedByNavAbandon = hasNavSuspendOnly,
     )
 }
 

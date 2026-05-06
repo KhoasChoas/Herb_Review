@@ -1,0 +1,9 @@
+# GPU（推荐用封装环境 E:\Other\Work\myenv）：直接运行 install_pytorch_gpu_myenv.ps1
+# 或手动：
+#   E:\Other\Work\myenv\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126 --extra-index-url https://pypi.org/simple
+# CPU：
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+torch>=2.1.0
+torchvision>=0.16.0
+Pillow>=10.0.0
+tqdm>=4.66.0

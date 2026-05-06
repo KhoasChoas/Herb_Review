@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.BrightnessAuto
@@ -25,7 +26,6 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AssistChip
@@ -66,11 +66,13 @@ fun ProfileScreen(
     onLogout: () -> Unit,
     appearanceMode: Int = APPEARANCE_FOLLOW_SYSTEM,
     onCycleAppearanceMode: () -> Unit = {},
-    onOpenHistorySession: (String) -> Unit = {},
+    onRestartArchivedReview: (String) -> Unit = {},
 ) {
     var showDirector by rememberSaveable { mutableStateOf(false) }
     var showReviewHistory by rememberSaveable { mutableStateOf(false) }
     var showNotificationReminders by rememberSaveable { mutableStateOf(false) }
+    var resultSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var resultPrescriptionNo by rememberSaveable { mutableStateOf("") }
 
     if (showNotificationReminders) {
         NotificationRemindersScreen(
@@ -85,7 +87,28 @@ fun ProfileScreen(
             modifier = modifier,
             session = session,
             onBack = { showReviewHistory = false },
-            onOpenHistorySession = onOpenHistorySession,
+            onOpenHistorySession = { sessionId, _, prescriptionNo ->
+                resultSessionId = sessionId
+                resultPrescriptionNo = prescriptionNo
+                showReviewHistory = false
+            },
+        )
+        return
+    }
+
+    if (!resultSessionId.isNullOrBlank()) {
+        ReviewArchiveResultScreen(
+            modifier = modifier,
+            sessionId = resultSessionId!!,
+            prescriptionNo = resultPrescriptionNo,
+            onBack = {
+                resultSessionId = null
+                showReviewHistory = true
+            },
+            onRestartReview = { sessionId ->
+                resultSessionId = null
+                onRestartArchivedReview(sessionId)
+            },
         )
         return
     }
@@ -173,7 +196,7 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
         ) {
-            Icon(Icons.Outlined.Logout, contentDescription = null)
+            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("退出登录")
         }

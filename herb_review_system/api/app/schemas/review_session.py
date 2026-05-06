@@ -13,8 +13,15 @@ class SessionStepOut(ConfigModel):
     image_uri: str | None = None
     llm_recognized_name: str | None = None
     llm_confidence: float | None = None
+    llm_raw_response: str | None = None
     match_status: str
     reviewer_comment: str | None = None
+    # 报错台对应该步骤的 error_report（若有）的裁决摘要；由 GET 会话时 JOIN 填充，非 ORM 列。
+    error_inbox_awaiting: bool = False
+    error_inbox_decision: str | None = None
+    error_inbox_agreed_herb_name: str | None = None
+    error_inbox_comment: str | None = None
+    error_inbox_reviewer_name: str | None = None
 
 
 class ReviewSessionOut(ConfigModel):
@@ -34,7 +41,7 @@ class ReviewSessionCreate(ConfigModel):
     prescription_id: int
     notes: str | None = None
     status: str = "in_progress"
-    llm_model_name: str | None = "ChatGLM3"
+    llm_model_name: str | None = "default"
 
 
 class SessionStepPatch(ConfigModel):
@@ -48,6 +55,8 @@ class SessionStepPatch(ConfigModel):
 
 class SessionStatusPatch(ConfigModel):
     status: str
+    #: 追加到 review_sessions.notes（分号拼接）；用于挂起标签如 suspended_nav_abandon=1
+    notes: str | None = None
 
 
 class SessionStepErrorReportCreate(ConfigModel):

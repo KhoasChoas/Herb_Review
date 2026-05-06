@@ -23,6 +23,7 @@ data class ReviewPresetPrescriptionDemo(
 data class ReviewFlowStepDemo(
     val stepIndex: Int,
     val herbName: String,
+    val imageUri: String?,
     val llmRecognizedName: String?,
     val matchStatus: String,
     val reviewDecision: String?,
@@ -30,7 +31,11 @@ data class ReviewFlowStepDemo(
     val reviewerName: String?,
     val reviewComment: String?,
     val hasErrorReport: Boolean,
-    /** Populated when flow comes from API session_steps; used for POST error-report. */
+    val errorInboxAwaiting: Boolean = false,
+    val errorInboxDecision: String? = null,
+    val errorInboxAgreedHerbName: String? = null,
+    val errorInboxComment: String? = null,
+    val errorInboxReviewerName: String? = null,
     val sessionStepId: Int? = null,
 )
 
@@ -77,6 +82,7 @@ ReviewPrescriptionLineDemo(
 ReviewFlowStepDemo(
                 stepIndex = 1,
                 herbName = "苦杏仁",
+                imageUri = "/static/herb-step-images/seed_demo/85dae620-e0f5-4809-ad31-edc267440df6/01_herb_20260407214318_1_123.jpg",
                 llmRecognizedName = "苦杏仁",
                 matchStatus = "correct",
                 reviewDecision = null,
@@ -88,6 +94,7 @@ ReviewFlowStepDemo(
 ReviewFlowStepDemo(
                 stepIndex = 2,
                 herbName = "薏苡仁",
+                imageUri = "/static/herb-step-images/seed_demo/85dae620-e0f5-4809-ad31-edc267440df6/02_herb_20260407214341_14_123.jpg",
                 llmRecognizedName = "薏苡仁",
                 matchStatus = "correct",
                 reviewDecision = null,
@@ -99,6 +106,7 @@ ReviewFlowStepDemo(
 ReviewFlowStepDemo(
                 stepIndex = 3,
                 herbName = "通草",
+                imageUri = null,
                 llmRecognizedName = "通草（误识）",
                 matchStatus = "incorrect",
                 reviewDecision = null,
@@ -110,6 +118,7 @@ ReviewFlowStepDemo(
 ReviewFlowStepDemo(
                 stepIndex = 4,
                 herbName = "法半夏",
+                imageUri = "/static/herb-step-images/seed_demo/85dae620-e0f5-4809-ad31-edc267440df6/04_herb_20260407214529_42_123.jpg",
                 llmRecognizedName = "法半夏",
                 matchStatus = "correct",
                 reviewDecision = "adjust_recognition",

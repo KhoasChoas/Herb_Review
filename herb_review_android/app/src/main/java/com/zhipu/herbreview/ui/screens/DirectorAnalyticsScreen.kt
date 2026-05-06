@@ -62,6 +62,7 @@ import com.zhipu.herbreview.data.DirectorAnalyticsDemoData
 import com.zhipu.herbreview.data.DirectorAuditLogRow
 import com.zhipu.herbreview.data.DirectorSessionStepRow
 import com.zhipu.herbreview.data.DirectorWorkOverviewRow
+import com.zhipu.herbreview.ui.formatErrorInboxColumn
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
 import com.zhipu.herbreview.ui.integration.IntegrationOutcome
 import com.zhipu.herbreview.ui.integration.IntegrationStatusPanel
@@ -73,6 +74,9 @@ import com.zhipu.herbreview.network.toOverviewRow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.regex.Pattern
+
+private const val SHOW_DEBUG_INFO = false
 
 @Composable
 fun DirectorAnalyticsScreen(
@@ -104,6 +108,7 @@ fun DirectorAnalyticsScreen(
     var appliedPrescriptionQuery by rememberSaveable { mutableStateOf("") }
     var appliedReviewerQuery by rememberSaveable { mutableStateOf("") }
     var appliedDateFilter by rememberSaveable { mutableStateOf("7d") }
+    var serverNow by remember { mutableStateOf<LocalDateTime?>(null) }
 
     fun applyFilters() {
         appliedPrescriptionQuery = draftPrescriptionQuery.trim()
@@ -130,6 +135,7 @@ fun DirectorAnalyticsScreen(
         overviewFetch = IntegrationOutcome.Working
         try {
             HerbReviewRemote.ensureLoggedIn()
+            serverNow = HerbReviewRemote.fetchServerTime()?.toLocalDateTimeOrNull()
             val list = HerbReviewRemote.fetchDirectorOverview().map { it.toOverviewRow() }
             remoteOverview = list
             overviewError = null
@@ -145,7 +151,10 @@ fun DirectorAnalyticsScreen(
     val displayRows = remoteOverview ?: DirectorAnalyticsDemoData.workOverview
     val rxQ = appliedPrescriptionQuery
     val rvQ = appliedReviewerQuery
-    val now = LocalDateTime.now()
+    val now = serverNow ?: remoteOverview
+        ?.mapNotNull { it.sessionStartedAt.toLocalDateTimeOrNull() }
+        ?.maxOrNull()
+        ?: LocalDateTime.now()
     val filteredRows = displayRows.filter { row ->
         val byRx = rxQ.isBlank() || row.prescriptionNo.contains(rxQ, ignoreCase = true)
         val byReviewer = rvQ.isBlank() ||
@@ -189,23 +198,29 @@ fun DirectorAnalyticsScreen(
             Text("工作分析（科主任）", style = MaterialTheme.typography.headlineSmall)
             Text(
                 text = when {
-                    !apiConfigured ->
-                        "以下为基于当前数据库导出的模拟复核流水（重新导入 Excel 后可运行 seed_director_demo.py 刷新）。点击会话卡片可展开药材级明细。"
-                    overviewError != null ->
-                        "已尝试从 ${BuildConfig.HERB_API_BASE_URL} 拉取 director_work_overview，失败：$overviewError。已回退到内置演示数据。"
-                    else ->
-                        "以下为接口 director_work_overview 的实时数据（${BuildConfig.HERB_API_BASE_URL}）。展开会话时会请求 GET /api/v1/review-sessions/{id} 填充步骤明细。"
+                    overviewError != null -> "当前显示最近同步到本机的复核汇总；展开卡片可查看完整复核明细。"
+                    else -> "展示处方完整复核情况；若有打回返工，已按同一链路合并展示。"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(6.dp))
-            IntegrationStatusPanel(
-                title = "数据拉取自检",
-                summary = "与复核页相同：绿色对勾＝成功；红色为接口错误说明。展开卡片时会请求步骤明细与会话审计。报错时间线在独立页面查看。",
-                steps = directorIntegrationLines,
-            )
-            Spacer(Modifier.height(8.dp))
+            serverNow?.let {
+                Text(
+                    text = "服务器时间：${it.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            if (SHOW_DEBUG_INFO) {
+                IntegrationStatusPanel(
+                    title = "数据拉取自检",
+                    summary = "与复核页相同：绿色对勾＝成功；红色为接口错误说明。展开卡片时会请求步骤明细与会话审计。报错时间线在独立页面查看。",
+                    steps = directorIntegrationLines,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             FilledTonalButton(
                 onClick = { showErrorTimeline = true },
                 modifier = Modifier.fillMaxWidth(),
@@ -423,6 +438,23 @@ private fun SessionOverviewCard(
     auditError: String?,
     onToggle: () -> Unit,
 ) {
+    val displayRow = remember(row, steps, auditLogs) { rowWithMergedSummary(row, steps, auditLogs) }
+    val manualFixActorByStepId = remember(auditLogs) {
+        val map = mutableMapOf<Int, String>()
+        auditLogs
+            .filter { it.action == "review_step_manual_fix" }
+            .forEach { log ->
+                val sid = extractStepIdFromAuditDetail(log.detail)
+                if (sid != null) {
+                    val who = buildString {
+                        append(log.pharmacistName?.ifBlank { "—" } ?: "—")
+                        log.pharmacistEmployeeId?.ifBlank { null }?.let { append("($it)") }
+                    }
+                    map[sid] = who
+                }
+            }
+        map
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -461,11 +493,11 @@ private fun SessionOverviewCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "开始时间：${row.sessionStartedAt}",
+                text = "开始时间：${displayRow.sessionStartedAt}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            row.diagnosis?.takeIf { it.isNotBlank() }?.let {
+            displayRow.diagnosis?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     text = "诊断：$it",
                     style = MaterialTheme.typography.bodySmall,
@@ -477,26 +509,26 @@ private fun SessionOverviewCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                StatMini("步骤", row.stepTotal.toString(), Modifier.weight(1f))
-                StatMini("正确", row.stepCorrect.toString(), Modifier.weight(1f))
-                StatMini("错误", row.stepIncorrect.toString(), Modifier.weight(1f))
-                StatMini("待复核", row.stepNeedsReview.toString(), Modifier.weight(1f))
-                StatMini("报错单", row.errorReportsFiled.toString(), Modifier.weight(1f))
+                StatMini("步骤", displayRow.stepTotal.toString(), Modifier.weight(1f))
+                StatMini("正确", displayRow.stepCorrect.toString(), Modifier.weight(1f))
+                StatMini("错误", displayRow.stepIncorrect.toString(), Modifier.weight(1f))
+                StatMini("待复核", displayRow.stepNeedsReview.toString(), Modifier.weight(1f))
+                StatMini("报错单", displayRow.errorReportsFiled.toString(), Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                StatMini("人工修正", row.stepManualFix.toString(), Modifier.weight(1f))
-                StatMini("报错待决", row.errorReportsPending.toString(), Modifier.weight(1f))
-                StatMini("报错已决", row.errorReportsResolved.toString(), Modifier.weight(1f))
-                StatMini("打回次数", row.returnCount.toString(), Modifier.weight(1f))
+                StatMini("人工修正", displayRow.stepManualFix.toString(), Modifier.weight(1f))
+                StatMini("报错待决", displayRow.errorReportsPending.toString(), Modifier.weight(1f))
+                StatMini("报错已决", displayRow.errorReportsResolved.toString(), Modifier.weight(1f))
+                StatMini("打回次数", displayRow.returnCount.toString(), Modifier.weight(1f))
                 StatMini(
                     "复核医师",
                     buildString {
-                        val n = row.reviewingDoctor?.ifBlank { "—" } ?: "—"
-                        val eid = row.reviewingDoctorEmployeeId?.ifBlank { "—" } ?: "—"
+                        val n = displayRow.reviewingDoctor?.ifBlank { "—" } ?: "—"
+                        val eid = displayRow.reviewingDoctorEmployeeId?.ifBlank { "—" } ?: "—"
                         append(n)
                         if (eid != "—") append("($eid)")
                     },
@@ -549,7 +581,10 @@ private fun SessionOverviewCard(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                 )
                             }
-                            StepTableRow(step)
+                            StepTableRow(
+                                step = step,
+                                manualFixActor = manualFixActorByStepId[step.sessionStepId ?: -1],
+                            )
                         }
                     }
                     if (showAuditSection) {
@@ -632,6 +667,37 @@ private fun SessionOverviewCard(
     }
 }
 
+private fun rowWithMergedSummary(
+    row: DirectorWorkOverviewRow,
+    steps: List<DirectorSessionStepRow>,
+    auditLogs: List<DirectorAuditLogRow>,
+): DirectorWorkOverviewRow {
+    if (steps.isEmpty() && auditLogs.isEmpty()) return row
+    val completionLog = auditLogs.firstOrNull { it.action == "review_completed" || it.action == "error_inbox_auto_pass" }
+    return row.copy(
+        stepTotal = if (steps.isEmpty()) row.stepTotal else steps.size,
+        stepCorrect = if (steps.isEmpty()) row.stepCorrect else steps.count { it.matchStatus == "correct" },
+        stepIncorrect = if (steps.isEmpty()) row.stepIncorrect else steps.count { it.matchStatus == "incorrect" },
+        stepNeedsReview = if (steps.isEmpty()) row.stepNeedsReview else steps.count { it.matchStatus == "needs_review" },
+        stepManualFix = if (steps.isEmpty()) row.stepManualFix else steps.count {
+            val comment = it.reviewComment.orEmpty()
+            it.reviewDecision == "adjust_recognition" ||
+                it.errorInboxDecision == "adjust_recognition" ||
+                comment.contains("manual_fix") ||
+                comment.contains("inbox_adjust") ||
+                comment.contains("adjust")
+        },
+        errorReportsFiled = if (steps.isEmpty()) row.errorReportsFiled else steps.count { it.hasErrorReport },
+        errorReportsPending = if (steps.isEmpty()) row.errorReportsPending else steps.count { it.errorInboxAwaiting },
+        errorReportsResolved = if (steps.isEmpty()) row.errorReportsResolved else steps.count { !it.errorInboxDecision.isNullOrBlank() },
+        returnCount = if (auditLogs.isEmpty()) row.returnCount else auditLogs.count {
+            it.action == "review_returned" || it.action == "error_inbox_auto_return"
+        },
+        reviewingDoctor = completionLog?.pharmacistName ?: row.reviewingDoctor,
+        reviewingDoctorEmployeeId = completionLog?.pharmacistEmployeeId ?: row.reviewingDoctorEmployeeId,
+    )
+}
+
 @Composable
 private fun StepTableHeader() {
     Surface(
@@ -652,7 +718,7 @@ private fun StepTableHeader() {
 }
 
 @Composable
-private fun StepTableRow(step: DirectorSessionStepRow) {
+private fun StepTableRow(step: DirectorSessionStepRow, manualFixActor: String?) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -673,11 +739,15 @@ private fun StepTableRow(step: DirectorSessionStepRow) {
             maxLines = 4,
         )
         Text(
-            text = manualReviewCell(step),
+            text = manualReviewCell(step, manualFixActor),
             modifier = Modifier.weight(0.37f),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 5,
+            color = if (!step.errorInboxDecision.isNullOrBlank() || isManualFixStep(step)) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 6,
         )
     }
 }
@@ -687,22 +757,50 @@ private fun recognitionCell(step: DirectorSessionStepRow): String {
     return "$base（${matchStatusLabel(step.matchStatus)}）"
 }
 
-private fun manualReviewCell(step: DirectorSessionStepRow): String {
-    if (step.reviewDecision != null) {
-        val parts = mutableListOf<String>()
-        parts.add(decisionLabel(step.reviewDecision))
-        step.reviewerName?.let { parts.add("复核：$it") }
-        step.reviewAgreedHerbName?.takeIf { it.isNotBlank() }?.let { parts.add("采纳 $it") }
-        step.reviewComment?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
-        return parts.joinToString("｜")
+private fun manualReviewCell(step: DirectorSessionStepRow, manualFixActor: String?): String {
+    if (!step.errorInboxDecision.isNullOrBlank() || step.errorInboxAwaiting) {
+        return formatErrorInboxColumn(
+            decision = step.errorInboxDecision,
+            agreedHerbName = step.errorInboxAgreedHerbName,
+            reviewerName = step.errorInboxReviewerName,
+            inboxComment = step.errorInboxComment,
+            awaiting = step.errorInboxAwaiting,
+        )
     }
-    return when {
-        step.matchStatus == "incorrect" && !step.hasErrorReport -> "待人工复核（未提交报错）"
-        step.matchStatus == "incorrect" && step.hasErrorReport -> "待人工复核（已提交报错）"
-        step.matchStatus == "needs_review" -> "待人工确认"
-        step.matchStatus == "pending" -> "—"
-        else -> "—"
+    if (isManualFixStep(step)) {
+        val detail = simplifyManualFixComment(step.reviewComment.orEmpty())
+        val who = manualFixActor ?: step.reviewerName ?: "当前未记录"
+        return "人工修正：$detail · 修正人：$who"
     }
+    return "—"
+}
+
+private fun isManualFixStep(step: DirectorSessionStepRow): Boolean {
+    val comment = step.reviewComment.orEmpty()
+    return step.reviewDecision == "adjust_recognition" ||
+        step.errorInboxDecision == "adjust_recognition" ||
+        comment.contains("manual_fix") ||
+        comment.contains("inbox_adjust") ||
+        comment.contains("adjust")
+}
+
+private fun simplifyManualFixComment(comment: String): String {
+    val from = Regex("from=([^;\\s]+)").find(comment)?.groupValues?.getOrNull(1)
+    val to = Regex("to=([^;\\s]+)").find(comment)?.groupValues?.getOrNull(1)
+    return if (!from.isNullOrBlank() && !to.isNullOrBlank()) {
+        "$from -> $to"
+    } else {
+        comment.ifBlank { "已按人工结论修正" }
+    }
+}
+
+private val STEP_ID_PATTERN: Pattern = Pattern.compile("step_id=(\\d+)")
+
+private fun extractStepIdFromAuditDetail(detail: String?): Int? {
+    if (detail.isNullOrBlank()) return null
+    val m = STEP_ID_PATTERN.matcher(detail)
+    if (!m.find()) return null
+    return m.group(1)?.toIntOrNull()
 }
 
 private fun auditActionLabel(action: String): String = when (action) {
@@ -710,6 +808,8 @@ private fun auditActionLabel(action: String): String = when (action) {
     "review_returned" -> "打回复核"
     "review_recheck_created" -> "创建返工会话"
     "review_suspended_by_error_report" -> "报错挂起"
+    "review_suspended_nav_abandon" -> "切换挂起"
+    "review_step_manual_fix" -> "人工修正"
     "error_inbox_auto_return" -> "报错台自动打回"
     "error_inbox_auto_pass" -> "报错台自动通过"
     else -> action
@@ -746,13 +846,6 @@ private fun sessionStatusLabel(status: String): String = when (status) {
     "draft" -> "草稿"
     "cancelled" -> "已取消"
     else -> status
-}
-
-private fun decisionLabel(decision: String?): String = when (decision) {
-    "confirm_error" -> "确认有误"
-    "reject_error" -> "驳回"
-    "adjust_recognition" -> "采纳药名"
-    else -> decision ?: "—"
 }
 
 @Preview(showBackground = true, showSystemUi = true, name = "Director Analytics")

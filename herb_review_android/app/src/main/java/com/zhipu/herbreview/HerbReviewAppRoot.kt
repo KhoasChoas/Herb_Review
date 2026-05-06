@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.zhipu.herbreview.model.PharmacistSession
+import com.zhipu.herbreview.network.HerbReviewRemote
 import com.zhipu.herbreview.ui.LoginScreen
 import com.zhipu.herbreview.ui.MainShell
 
@@ -43,6 +44,7 @@ fun HerbReviewAppRoot(
         MainShell(
             session = session,
             onLogout = {
+                HerbReviewRemote.logout()
                 employeeId = null
                 displayName = null
                 isDepartmentDirector = false
