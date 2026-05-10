@@ -16,3 +16,9 @@ class TokenResponse(ConfigModel):
 
 class MeResponse(ConfigModel):
     pharmacist: PharmacistBrief
+
+
+class ChangePasswordRequest(ConfigModel):
+    current_password: str
+    new_password: str
+    confirm_new_password: str

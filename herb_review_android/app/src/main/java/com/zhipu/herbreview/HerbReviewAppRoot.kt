@@ -12,6 +12,7 @@ import com.zhipu.herbreview.ui.MainShell
 
 @Composable
 fun HerbReviewAppRoot(
+    lightBranding: Boolean = false,
     appearanceMode: Int = APPEARANCE_FOLLOW_SYSTEM,
     onCycleAppearanceMode: () -> Unit = {},
 ) {
@@ -42,6 +43,7 @@ fun HerbReviewAppRoot(
         )
     } else {
         MainShell(
+            lightBranding = lightBranding,
             session = session,
             onLogout = {
                 HerbReviewRemote.logout()

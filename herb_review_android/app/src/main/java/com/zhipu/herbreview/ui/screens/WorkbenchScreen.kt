@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
@@ -22,8 +23,6 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -64,6 +63,7 @@ import com.zhipu.herbreview.network.HerbReviewRemote
 import com.zhipu.herbreview.network.PrescriptionListItemDto
 import com.zhipu.herbreview.network.ReviewSessionDto
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
+import com.zhipu.herbreview.ui.ImeShowWhenFocusedSideEffect
 import kotlinx.coroutines.launch
 
 @Composable
@@ -100,6 +100,8 @@ fun WorkbenchScreen(
     var historySuspendedOnly by rememberSaveable { mutableStateOf(false) }
     var prescriptionCardExpanded by rememberSaveable { mutableStateOf(false) }
     var suspendedCardExpanded by rememberSaveable { mutableStateOf(false) }
+    val prescriptionSearchInteraction = remember { MutableInteractionSource() }
+    ImeShowWhenFocusedSideEffect(prescriptionSearchInteraction)
 
     fun refreshHistory() {
         if (!apiConfigured) {
@@ -153,11 +155,7 @@ fun WorkbenchScreen(
                 )
                 val mapped = sessions.mapNotNull { runCatching { it.toHistorySessionItem() }.getOrNull() }
                 suspendedItems = mapped
-                    .filter { item ->
-                        val queuedByError = item.isSuspendedByError
-                        val queuedRecheck = item.isRecheckSession && item.status == "in_progress"
-                        queuedByError || queuedRecheck
-                    }
+                    .filter { item -> item.isSuspendedByError || item.status == "in_progress" }
                     .distinctBy { it.id }
             } catch (e: Exception) {
                 summaryError = e.message ?: e.toString()
@@ -232,17 +230,6 @@ fun WorkbenchScreen(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(10.dp))
-        Row {
-            AssistChip(
-                onClick = {},
-                label = { Text("当班中") },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            )
-        }
         Spacer(Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             StatCard(
@@ -261,14 +248,6 @@ fun WorkbenchScreen(
                 title = "已完成",
                 value = statValue(summary.completed, summaryLoading, summaryError),
                 modifier = Modifier.weight(1f),
-            )
-        }
-        if (apiConfigured && !summaryLoading && summaryError == null) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "挂起队列（报错挂起 / 切换挂起 / 打回返工）：${suspendedItems.size} 条 · 从后台回到本页会自动刷新",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -304,12 +283,6 @@ fun WorkbenchScreen(
                         ),
                 ) {
                     Column(Modifier.fillMaxSize()) {
-                        Text(
-                            "按处方编号、患者姓名或诊断关键词检索；结果写入本地 Room 缓存，网络失败时可回退离线列表。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -320,6 +293,7 @@ fun WorkbenchScreen(
                                 onValueChange = { searchQuery = it },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
+                                interactionSource = prescriptionSearchInteraction,
                                 placeholder = { Text("如 365624 或患者名") },
                                 prefix = {
                                     Text(
@@ -537,6 +511,7 @@ fun WorkbenchScreen(
                             onValueChange = { searchQuery = it },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
+                            interactionSource = prescriptionSearchInteraction,
                             placeholder = { Text("如 365624 或患者名") },
                             prefix = {
                                 Text(
@@ -714,6 +689,7 @@ private fun SuspendedSessionRow(
     val type = when {
         item.isSuspendedByError -> "报错挂起"
         item.isRecheckSession -> "打回返工"
+        item.status == "in_progress" -> "进行中"
         else -> "待继续"
     }
     val idShort = if (item.id.length > 14) "${item.id.take(14)}…" else item.id
@@ -792,6 +768,7 @@ private fun HistorySessionItem.matchesSuspendedTypeFilter(filter: String): Boole
     when (filter) {
         "error" -> isErrorReportSuspend
         "recheck" -> isRecheckSession
+        "active" -> status == "in_progress"
         else -> true
     }
 
@@ -882,6 +859,8 @@ private fun SuspendedQueuePanel(
     var queueQueryApplied by rememberSaveable { mutableStateOf("") }
     var queueTypeFilter by rememberSaveable { mutableStateOf("all") }
     var selectedSuspendedId by rememberSaveable { mutableStateOf("") }
+    val queueSearchInteraction = remember { MutableInteractionSource() }
+    ImeShowWhenFocusedSideEffect(queueSearchInteraction)
     val filterChipScroll = rememberScrollState()
     val afterType = remember(items, queueTypeFilter) {
         items.filter { it.matchesSuspendedTypeFilter(queueTypeFilter) }
@@ -899,6 +878,7 @@ private fun SuspendedQueuePanel(
     val hasActiveFilter = queueTypeFilter != "all" || queueQueryApplied.isNotBlank()
     val errCount = remember(items) { items.count { it.isSuspendedByError } }
     val recheckCount = remember(items) { items.count { it.isRecheckSession } }
+    val inProgressCount = remember(items) { items.count { it.status == "in_progress" } }
 
     LaunchedEffect(selectedSuspendedId, filtered.map { it.id }.joinToString()) {
         if (selectedSuspendedId.isNotEmpty() && filtered.none { it.id == selectedSuspendedId }) {
@@ -907,12 +887,6 @@ private fun SuspendedQueuePanel(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Text(
-            text = "待继续：报错挂起 / 打回返工。点「搜索」将同步服务端数据并按关键词筛选；列表可滚动，最多展示 30 条。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
         Column(
             Modifier
                 .weight(1f)
@@ -945,6 +919,7 @@ private fun SuspendedQueuePanel(
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         enabled = !loading,
+                        interactionSource = queueSearchInteraction,
                         placeholder = { Text("会话 id、处方号或时间片段") },
                         prefix = {
                             Text(
@@ -995,6 +970,7 @@ private fun SuspendedQueuePanel(
                             modifier = Modifier.weight(1f),
                             singleLine = true,
                             enabled = !loading,
+                            interactionSource = queueSearchInteraction,
                             placeholder = { Text("会话 id、处方号或时间片段") },
                             prefix = {
                                 Text(
@@ -1038,6 +1014,14 @@ private fun SuspendedQueuePanel(
                                 selectedSuspendedId = ""
                             },
                             label = { Text("全部 ${items.size}") },
+                        )
+                        FilterChip(
+                            selected = queueTypeFilter == "active",
+                            onClick = {
+                                queueTypeFilter = "active"
+                                selectedSuspendedId = ""
+                            },
+                            label = { Text("进行中 $inProgressCount") },
                         )
                         FilterChip(
                             selected = queueTypeFilter == "error",
@@ -1177,12 +1161,12 @@ private fun HistoryPanel(
                     onClick = { onSuspendedOnlyChange(!suspendedOnly) },
                     enabled = !loading,
                 ) {
-                    Text(if (suspendedOnly) "显示全部会话" else "仅挂起/返工")
+                    Text(if (suspendedOnly) "显示全部会话" else "仅待继续队列")
                 }
             }
             if (suspendedOnly) {
                 Text(
-                    text = "当前为客户端筛选，仅显示与「挂起队列」规则一致的会话。",
+                    text = "当前为客户端筛选，仅显示与「挂起会话队列」规则一致的会话（含进行中）。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
@@ -1214,11 +1198,8 @@ private fun HistoryPanel(
     }
 }
 
-private fun HistorySessionItem.isHistorySuspendedMatch(): Boolean {
-    val queuedByError = isSuspendedByError
-    val queuedRecheck = isRecheckSession && status == "in_progress"
-    return queuedByError || queuedRecheck
-}
+private fun HistorySessionItem.isHistorySuspendedMatch(): Boolean =
+    isSuspendedByError || status == "in_progress"
 
 private fun statusLabel(status: String): String = when (status) {
     "completed" -> "已完成"

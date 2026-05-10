@@ -27,8 +27,10 @@ private val LightColors = lightColorScheme(
     onSurfaceVariant = Color(0xFF4A3F36),
     outline = Color(0xFF9A8B7C),
     outlineVariant = Color(0xFFC9BFB2),
-    error = Color(0xFFB3261E),
+    error = ErrorRed,
     onError = Color.White,
+    errorContainer = Color(0xFFFFE7E4),
+    onErrorContainer = Color(0xFF5C0D0A),
 )
 
 private val DarkColors = darkColorScheme(

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AssistChip
@@ -70,6 +71,7 @@ fun ProfileScreen(
 ) {
     var showDirector by rememberSaveable { mutableStateOf(false) }
     var showReviewHistory by rememberSaveable { mutableStateOf(false) }
+    var showChangePassword by rememberSaveable { mutableStateOf(false) }
     var showNotificationReminders by rememberSaveable { mutableStateOf(false) }
     var resultSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var resultPrescriptionNo by rememberSaveable { mutableStateOf("") }
@@ -78,6 +80,19 @@ fun ProfileScreen(
         NotificationRemindersScreen(
             modifier = modifier,
             onBack = { showNotificationReminders = false },
+        )
+        return
+    }
+
+    if (showChangePassword) {
+        ChangePasswordScreen(
+            modifier = modifier,
+            session = session,
+            onBack = { showChangePassword = false },
+            onSuccessLogout = {
+                showChangePassword = false
+                onLogout()
+            },
         )
         return
     }
@@ -150,6 +165,13 @@ fun ProfileScreen(
             subtitle = "本人已归档会话 · 同步服务器与本机摘要",
             icon = { Icon(Icons.Outlined.History, contentDescription = null) },
             onClick = { showReviewHistory = true },
+        )
+        Spacer(Modifier.height(8.dp))
+        ProfileNavRow(
+            title = "修改密码",
+            subtitle = "验证原密码后更新登录密码；成功后需用新密码重新登录",
+            icon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            onClick = { showChangePassword = true },
         )
         Spacer(Modifier.height(8.dp))
         if (session.isDepartmentDirector) {
@@ -248,31 +270,21 @@ private fun ProfileHeroCard(session: PharmacistSession) {
                 }
             }
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(if (session.isDepartmentDirector) "药剂科主任" else "药师") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.VerifiedUser,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                    )
-                    AssistChip(
-                        onClick = {},
-                        label = { Text(if (session.canSubmitErrorReport) "可提交报错" else "无报错权限") },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                    )
-                }
+                AssistChip(
+                    onClick = {},
+                    label = { Text(if (session.isDepartmentDirector) "药剂科主任" else "药师") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                )
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(Modifier.height(10.dp))

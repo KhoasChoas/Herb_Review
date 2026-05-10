@@ -15,6 +15,8 @@ fun quoteForBuildConfig(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 val herbApiBaseUrl: String = herbLocalProps.getProperty("herbApi.baseUrl", "").trim()
+/** 模拟器宿主机根地址（如 http://10.0.2.2:8000）。留空时从 herbApi.baseUrl 仅解析端口，生成 http://10.0.2.2:端口；当前不再用局域网 baseUrl 直连。 */
+val herbApiBaseUrlEmulator: String = herbLocalProps.getProperty("herbApi.baseUrlEmulator", "").trim()
 val herbApiLoginEmployeeId: String = herbLocalProps.getProperty("herbApi.loginEmployeeId", "").trim()
 val herbApiLoginPassword: String = herbLocalProps.getProperty("herbApi.loginPassword", "").trim()
 val herbApiDevPharmacistId: String = herbLocalProps.getProperty("herbApi.devPharmacistId", "").trim()
@@ -32,6 +34,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "HERB_API_BASE_URL", quoteForBuildConfig(herbApiBaseUrl))
+        buildConfigField("String", "HERB_API_BASE_URL_EMULATOR", quoteForBuildConfig(herbApiBaseUrlEmulator))
         buildConfigField("String", "HERB_API_LOGIN_EMPLOYEE_ID", quoteForBuildConfig(herbApiLoginEmployeeId))
         buildConfigField("String", "HERB_API_LOGIN_PASSWORD", quoteForBuildConfig(herbApiLoginPassword))
         buildConfigField("String", "HERB_API_DEV_PHARMACIST_ID", quoteForBuildConfig(herbApiDevPharmacistId))
@@ -41,6 +44,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // 便于内测分发：与 debug 共用调试证书。上架应用商店时请改为正式签名与加固策略。
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

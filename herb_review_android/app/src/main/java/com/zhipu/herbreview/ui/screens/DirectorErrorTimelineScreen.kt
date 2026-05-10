@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -59,6 +60,7 @@ import com.zhipu.herbreview.ui.integration.IntegrationStatusPanel
 import com.zhipu.herbreview.ui.integration.IntegrationStepLine
 import com.zhipu.herbreview.ui.ErrorReportStepImage
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
+import com.zhipu.herbreview.ui.ImeShowWhenFocusedSideEffect
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -92,6 +94,14 @@ fun DirectorErrorTimelineScreen(
     var appliedDate by rememberSaveable { mutableStateOf("30d") }
     var appliedStatus by rememberSaveable { mutableStateOf("all") }
     var serverNow by remember { mutableStateOf<LocalDateTime?>(null) }
+    val rxIme = remember { MutableInteractionSource() }
+    val reporterIme = remember { MutableInteractionSource() }
+    val reviewerIme = remember { MutableInteractionSource() }
+    val sessionIme = remember { MutableInteractionSource() }
+    ImeShowWhenFocusedSideEffect(rxIme)
+    ImeShowWhenFocusedSideEffect(reporterIme)
+    ImeShowWhenFocusedSideEffect(reviewerIme)
+    ImeShowWhenFocusedSideEffect(sessionIme)
 
     fun applyFilters() {
         appliedRx = draftRx.trim()
@@ -102,7 +112,7 @@ fun DirectorErrorTimelineScreen(
         appliedStatus = draftStatus
     }
 
-    LaunchedEffect(BuildConfig.HERB_API_BASE_URL) {
+    LaunchedEffect(HerbReviewRemote.resolvedApiOrigin()) {
         if (!apiConfigured) {
             remoteRows = null
             loadError = null
@@ -209,6 +219,7 @@ fun DirectorErrorTimelineScreen(
                 label = { Text("处方编号") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { applyFilters() }),
+                interactionSource = rxIme,
             )
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -220,6 +231,7 @@ fun DirectorErrorTimelineScreen(
                     label = { Text("上报人") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { applyFilters() }),
+                    interactionSource = reporterIme,
                 )
                 OutlinedTextField(
                     value = draftReviewer,
@@ -229,6 +241,7 @@ fun DirectorErrorTimelineScreen(
                     label = { Text("报错台处理人") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { applyFilters() }),
+                    interactionSource = reviewerIme,
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -240,6 +253,7 @@ fun DirectorErrorTimelineScreen(
                 label = { Text("会话 ID（片段）") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { applyFilters() }),
+                interactionSource = sessionIme,
             )
             Spacer(Modifier.height(8.dp))
             Text("上报时间", style = MaterialTheme.typography.labelLarge)

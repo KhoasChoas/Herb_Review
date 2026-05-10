@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import com.zhipu.herbreview.network.DirectorErrorTimelineDto
 import com.zhipu.herbreview.network.HerbReviewRemote
 import com.zhipu.herbreview.ui.ErrorReportStepImage
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
+import com.zhipu.herbreview.ui.ImeShowWhenFocusedSideEffect
 import kotlinx.coroutines.launch
 
 private enum class InboxListFilter {
@@ -116,32 +118,7 @@ fun ErrorInboxScreen(
             .padding(16.dp),
     ) {
         Text("报错台", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(
-                onClick = {},
-                label = { Text("工单 / 复核") },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-            )
-            AssistChip(
-                onClick = {},
-                label = { Text("可提交报错：${session.canSubmitErrorReport}") },
-                colors = AssistChipDefaults.assistChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "列表来自服务端视图；待复核工单可在此填写复核结论并提交（写入 error_report_reviews，并将工单标为已结案）。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         val chipScroll = rememberScrollState()
         Row(
             modifier = Modifier
@@ -327,6 +304,10 @@ private fun ErrorReportDetailDialog(
     var comment by remember(row.errorReportId) { mutableStateOf("") }
     var submitting by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
+    val agreedHerbInteraction = remember(row.errorReportId) { MutableInteractionSource() }
+    val commentInteraction = remember(row.errorReportId) { MutableInteractionSource() }
+    ImeShowWhenFocusedSideEffect(agreedHerbInteraction)
+    ImeShowWhenFocusedSideEffect(commentInteraction)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -406,6 +387,7 @@ private fun ErrorReportDetailDialog(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("采纳药材名") },
+                            interactionSource = agreedHerbInteraction,
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -415,6 +397,7 @@ private fun ErrorReportDetailDialog(
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("备注（可选）") },
                         minLines = 2,
+                        interactionSource = commentInteraction,
                     )
                     if (submitError != null) {
                         Spacer(Modifier.height(6.dp))

@@ -24,6 +24,12 @@ python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 确保已存在数据库文件（可先运行 `database/import_from_excel.py`）。
 
+### 真机 / 热点联调注意
+
+- **WLAN IPv4 会变**：换 Wi‑Fi 或改连手机热点后，用 `ipconfig` 看 **「无线局域网适配器 WLAN」** 的新地址；不要用 **VMware VMnet** 等虚拟网卡 IP。App 的 `herbApi.baseUrl` 须与该地址一致并**重新编译安装**。
+- **若日志里刚出现 `Uvicorn running` 立刻 `Shutting down`**：说明进程已结束——请勿关闭运行 uvicorn 的窗口，也不要误按 **Ctrl+C**；可双击同目录 **`run_uvicorn_8000.bat`**（先 `activate` 虚拟环境）以免误以为「一闪就退出」。
+- **本机先验**：服务运行时访问 `http://127.0.0.1:8000/health` 应返回 JSON；再测手机上的 `http://<WLAN_IP>:8000/docs`。
+
 可选：若要用 `fastapi.testclient` 做本地冒烟测试，请额外安装 `httpx`（`pip install httpx`）。
 
 若本地图片目录积累了历史孤儿文件，可先做预览扫描：

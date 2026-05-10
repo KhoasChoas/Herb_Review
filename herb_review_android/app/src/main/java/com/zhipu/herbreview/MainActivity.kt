@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     HerbReviewAppRoot(
+                        lightBranding = !useDarkTheme,
                         appearanceMode = appearanceMode,
                         onCycleAppearanceMode = {
                             appearanceMode = (appearanceMode + 1) % 3

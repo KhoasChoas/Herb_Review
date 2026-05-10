@@ -7,6 +7,12 @@ data class LoginRequestDto(
     @SerializedName("password") val password: String,
 )
 
+data class ChangePasswordRequestDto(
+    @SerializedName("current_password") val currentPassword: String,
+    @SerializedName("new_password") val newPassword: String,
+    @SerializedName("confirm_new_password") val confirmNewPassword: String,
+)
+
 data class TokenDto(
     @SerializedName("access_token") val accessToken: String,
     @SerializedName("token_type") val tokenType: String?,

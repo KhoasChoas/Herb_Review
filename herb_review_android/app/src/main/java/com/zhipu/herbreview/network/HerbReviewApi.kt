@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.network
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -17,6 +18,9 @@ interface HerbReviewApi {
 
     @GET("auth/me")
     suspend fun me(): MeDto
+
+    @POST("auth/me/change-password")
+    suspend fun changePassword(@Body body: ChangePasswordRequestDto): JsonElement
 
     @GET("prescriptions")
     suspend fun listPrescriptions(

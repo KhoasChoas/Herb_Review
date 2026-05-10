@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -64,6 +65,7 @@ import com.zhipu.herbreview.data.DirectorSessionStepRow
 import com.zhipu.herbreview.data.DirectorWorkOverviewRow
 import com.zhipu.herbreview.ui.formatErrorInboxColumn
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
+import com.zhipu.herbreview.ui.ImeShowWhenFocusedSideEffect
 import com.zhipu.herbreview.ui.integration.IntegrationOutcome
 import com.zhipu.herbreview.ui.integration.IntegrationStatusPanel
 import com.zhipu.herbreview.ui.integration.IntegrationStepLine
@@ -109,6 +111,10 @@ fun DirectorAnalyticsScreen(
     var appliedReviewerQuery by rememberSaveable { mutableStateOf("") }
     var appliedDateFilter by rememberSaveable { mutableStateOf("7d") }
     var serverNow by remember { mutableStateOf<LocalDateTime?>(null) }
+    val rxFieldInteraction = remember { MutableInteractionSource() }
+    val reviewerFieldInteraction = remember { MutableInteractionSource() }
+    ImeShowWhenFocusedSideEffect(rxFieldInteraction)
+    ImeShowWhenFocusedSideEffect(reviewerFieldInteraction)
 
     fun applyFilters() {
         appliedPrescriptionQuery = draftPrescriptionQuery.trim()
@@ -125,7 +131,7 @@ fun DirectorAnalyticsScreen(
             },
         )
     }
-    LaunchedEffect(BuildConfig.HERB_API_BASE_URL) {
+    LaunchedEffect(HerbReviewRemote.resolvedApiOrigin()) {
         if (!apiConfigured) {
             remoteOverview = null
             overviewError = null
@@ -253,6 +259,7 @@ fun DirectorAnalyticsScreen(
                     placeholder = { Text("如 365624") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { applyFilters() }),
+                    interactionSource = rxFieldInteraction,
                 )
                 OutlinedTextField(
                     value = draftReviewerQuery,
@@ -263,6 +270,7 @@ fun DirectorAnalyticsScreen(
                     placeholder = { Text("如 成惠 / 3070") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { applyFilters() }),
+                    interactionSource = reviewerFieldInteraction,
                 )
             }
             Spacer(Modifier.height(6.dp))

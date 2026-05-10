@@ -1,6 +1,12 @@
 package com.zhipu.herbreview.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.Home
@@ -19,9 +25,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.zhipu.herbreview.R
 import android.content.res.Configuration
 import com.zhipu.herbreview.APPEARANCE_FOLLOW_SYSTEM
 import com.zhipu.herbreview.model.PharmacistSession
@@ -30,6 +42,7 @@ import com.zhipu.herbreview.ui.screens.ProfileScreen
 import com.zhipu.herbreview.ui.screens.ReviewHomeScreen
 import com.zhipu.herbreview.ui.screens.WorkbenchScreen
 import com.zhipu.herbreview.ui.theme.HerbReviewTheme
+import com.zhipu.herbreview.ui.theme.WoodSurface
 
 private enum class MainTab(val label: String) {
     Workbench("工作台"),
@@ -40,6 +53,7 @@ private enum class MainTab(val label: String) {
 
 @Composable
 fun MainShell(
+    lightBranding: Boolean = false,
     session: PharmacistSession,
     onLogout: () -> Unit,
     appearanceMode: Int = APPEARANCE_FOLLOW_SYSTEM,
@@ -52,43 +66,47 @@ fun MainShell(
     var pendingStartPrescriptionId by rememberSaveable { mutableIntStateOf(-1) }
     val tabs = MainTab.entries
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = tabIndex == index,
-                        onClick = { tabIndex = index },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onSecondary,
-                            selectedTextColor = MaterialTheme.colorScheme.onSecondary,
-                            indicatorColor = MaterialTheme.colorScheme.secondary,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurface,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                        icon = {
-                            Icon(
-                                imageVector = when (tab) {
-                                    MainTab.Workbench -> Icons.Default.Home
-                                    MainTab.Review -> Icons.AutoMirrored.Filled.Assignment
-                                    MainTab.Errors -> Icons.Default.ReportProblem
-                                    MainTab.Profile -> Icons.Default.Person
-                                },
-                                contentDescription = tab.label,
-                            )
-                        },
-                        label = { Text(tab.label) },
-                    )
+    Box(Modifier.fillMaxSize()) {
+        if (lightBranding) {
+            Image(
+                painter = painterResource(R.drawable.brand_top_bg),
+                contentDescription = null,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(168.dp),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = if (lightBranding) Color.Transparent else MaterialTheme.colorScheme.background,
+            bottomBar = {
+                if (lightBranding) {
+                    val footPainter = painterResource(R.drawable.brand_foot_bg)
+                    NavigationBar(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                with(footPainter) {
+                                    draw(size)
+                                }
+                            },
+                        containerColor = WoodSurface.copy(alpha = 0.52f),
+                        tonalElevation = 3.dp,
+                    ) {
+                        MainNavBarItems(tabs, tabIndex) { tabIndex = it }
+                    }
+                } else {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp,
+                    ) {
+                        MainNavBarItems(tabs, tabIndex) { tabIndex = it }
+                    }
                 }
-            }
-        },
-    ) { innerPadding ->
+            },
+        ) { innerPadding ->
         val modifier = Modifier.padding(innerPadding)
         when (tabs[tabIndex]) {
             MainTab.Workbench -> WorkbenchScreen(
@@ -131,6 +149,42 @@ fun MainShell(
                 },
             )
         }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.MainNavBarItems(
+    tabs: Iterable<MainTab>,
+    tabIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    tabs.forEachIndexed { index, tab ->
+        NavigationBarItem(
+            selected = tabIndex == index,
+            onClick = { onSelect(index) },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onSecondary,
+                selectedTextColor = MaterialTheme.colorScheme.onSecondary,
+                indicatorColor = MaterialTheme.colorScheme.secondary,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurface,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+                disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            icon = {
+                Icon(
+                    imageVector = when (tab) {
+                        MainTab.Workbench -> Icons.Default.Home
+                        MainTab.Review -> Icons.AutoMirrored.Filled.Assignment
+                        MainTab.Errors -> Icons.Default.ReportProblem
+                        MainTab.Profile -> Icons.Default.Person
+                    },
+                    contentDescription = tab.label,
+                )
+            },
+            label = { Text(tab.label) },
+        )
     }
 }
 
@@ -139,6 +193,7 @@ fun MainShell(
 private fun MainShellPreview() {
     HerbReviewTheme {
         MainShell(
+            lightBranding = true,
             session = PharmacistSession(
                 employeeId = "3109",
                 displayName = "药师（3109）",
@@ -160,6 +215,7 @@ private fun MainShellPreview() {
 private fun MainShellDarkPreview() {
     HerbReviewTheme(darkTheme = true) {
         MainShell(
+            lightBranding = false,
             session = PharmacistSession(
                 employeeId = "3109",
                 displayName = "药师（3109）",

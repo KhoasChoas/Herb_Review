@@ -1,8 +1,11 @@
 # Copy to local.properties (already gitignored) to point the app at your local FastAPI.
-# Emulator: use 10.0.2.2 to reach the host machine's localhost.
-# Physical device: use your PC's LAN IP, e.g. http://192.168.1.10:8000/
+#
+# herbApi.baseUrl：仅用于解析端口生成模拟器地址（如 :8000）；当前应用固定连 10.0.2.2，不会直连该局域网 IP。
+# 模拟器宿主机：可显式设 herbApi.baseUrlEmulator=http://10.0.2.2:8000/；不设则从 baseUrl 推断 http://10.0.2.2:端口
 
-herbApi.baseUrl=http://10.0.2.2:8000
+# 外部 Wi‑Fi 时改为 ipconfig 里「WLAN」的 IPv4
+herbApi.baseUrl=http://192.168.137.1:8000/
+herbApi.baseUrlEmulator=http://10.0.2.2:8000/
 herbApi.loginEmployeeId=3070
 herbApi.loginPassword=your_password_as_in_sqlite
 # 开发兜底：当登录 401 时，使用后端 DEV_ALLOW_HEADER_AUTH 对应的药师 ID

@@ -22,16 +22,14 @@ private const val PREFS = "herb_review_poll"
 private const val KEY_LAST_PENDING = "last_pending_count"
 private const val KEY_LAST_SUSPENDED = "last_suspended_count"
 
-/** 与 Workbench 挂起队列规则一致（仅依赖 status + notes，避免解析异常）。 */
+/** 与 Workbench 挂起队列规则一致（进行中会话一并计入「待继续」队列）。 */
 private fun ReviewSessionDto.matchesSuspendedQueue(): Boolean {
     val st = status ?: ""
     val blob = notes.orEmpty()
     val hasSuspTag = blob.contains("suspended_pending_error")
     val hasNavAbandon = blob.contains("suspended_nav_abandon")
     val queuedByError = st == "draft" && (hasSuspTag || hasNavAbandon)
-    val hasParent = blob.contains("parent_session_id=")
-    val queuedRecheck = st == "in_progress" && hasParent
-    return queuedByError || queuedRecheck
+    return queuedByError || st == "in_progress"
 }
 
 class PendingReviewPollWorker(

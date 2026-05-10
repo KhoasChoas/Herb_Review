@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">中草药智能复核</string>
+    <!-- 无障碍：医院名称+logo 为一张图，此处仅作图片描述 -->
+    <string name="hospital_brand_image_description">医院名称与标志</string>
 </resources>

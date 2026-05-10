@@ -1,5 +1,6 @@
 package com.zhipu.herbreview.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -51,6 +52,7 @@ import com.zhipu.herbreview.data.local.ReviewCompletionRepository
 import com.zhipu.herbreview.model.PharmacistSession
 import com.zhipu.herbreview.network.HerbReviewRemote
 import com.zhipu.herbreview.network.ReviewSessionDto
+import com.zhipu.herbreview.ui.ImeShowWhenFocusedSideEffect
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 
@@ -77,6 +79,8 @@ fun ReviewHistoryScreen(
     var sourceFilter by rememberSaveable { mutableStateOf("all") }
     var selectedSessionId by rememberSaveable { mutableStateOf("") }
     val chipScroll = rememberScrollState()
+    val queryInteraction = remember { MutableInteractionSource() }
+    ImeShowWhenFocusedSideEffect(queryInteraction)
 
     fun refreshRemote() {
         if (!HerbReviewRemote.isConfigured()) {
@@ -161,7 +165,7 @@ fun ReviewHistoryScreen(
             Spacer(Modifier.height(8.dp))
         } else if (SHOW_DEBUG_INFO) {
             Text(
-                text = "接口：GET /review-sessions?mine=true · ${BuildConfig.HERB_API_BASE_URL}",
+                text = "接口：GET /review-sessions?mine=true · ${HerbReviewRemote.resolvedApiOrigin()}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -183,6 +187,7 @@ fun ReviewHistoryScreen(
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 enabled = !loadingRemote,
+                interactionSource = queryInteraction,
                 placeholder = { Text("会话 id、处方号、统计摘要…") },
                 prefix = {
                     Text(

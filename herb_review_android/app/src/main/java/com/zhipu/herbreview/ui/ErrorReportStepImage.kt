@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.zhipu.herbreview.BuildConfig
+import com.zhipu.herbreview.network.HerbReviewRemote
 
 /**
  * 报错关联步骤的识图展示：有可用网络地址时用 Coil 加载，否则显示空白占位（与产品「先占位」一致）。
@@ -36,7 +36,7 @@ fun ErrorReportStepImage(
     contentDescription: String = "报错关联识图",
 ) {
     val context = LocalContext.current
-    val apiBase = BuildConfig.HERB_API_BASE_URL
+    val apiBase = HerbReviewRemote.resolvedApiOrigin()
     val loadUrl = remember(imageUri, apiBase) { resolveErrorReportImageUrl(imageUri, apiBase) }
     Column(modifier = modifier.fillMaxWidth()) {
         Text("识图照片", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

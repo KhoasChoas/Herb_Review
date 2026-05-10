@@ -13,4 +13,5 @@ val WoodNavBackground = WoodSurface
 
 val SuccessGreen = Color(0xFF2E7D32)
 val WarningAmber = Color(0xFFB26A00)
-val ErrorRed = Color(0xFFB3261E)
+/** 报错 / 错误态：偏深的正红，避免在暖色界面上显得发粉 */
+val ErrorRed = Color(0xFF9E1612)

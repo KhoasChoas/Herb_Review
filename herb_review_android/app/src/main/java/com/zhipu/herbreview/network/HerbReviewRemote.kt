@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import com.zhipu.herbreview.BuildConfig
 import com.zhipu.herbreview.data.DirectorAuditLogRow
@@ -20,6 +21,7 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 private object HerbApiAuth {
@@ -34,8 +36,37 @@ object HerbReviewRemote {
 
     private val gson: Gson = GsonBuilder().serializeNulls().create()
 
+    /**
+     * API 根地址：**固定为模拟器宿主机方式**，不会使用 [BuildConfig.HERB_API_BASE_URL] 里的局域网主机名。
+     * 优先 [BuildConfig.HERB_API_BASE_URL_EMULATOR]（可填 `http://10.0.2.2:8000/`）；
+     * 未配置时从主地址解析端口，生成 `http://10.0.2.2:端口`。
+     * 真机临时联调：可把 `herbApi.baseUrlEmulator` 设为手机能访问的 `http://<电脑IP>:端口/`（仍会优先于推断的 10.0.2.2）。
+     */
+    fun resolvedApiOrigin(): String {
+        val primary = BuildConfig.HERB_API_BASE_URL.trim().trimEnd('/')
+        val emulatorOnly = BuildConfig.HERB_API_BASE_URL_EMULATOR.trim().trimEnd('/')
+        return when {
+            emulatorOnly.isNotEmpty() -> emulatorOnly
+            primary.isNotEmpty() -> inferEmulatorLoopback(primary)
+            else -> ""
+        }
+    }
+
+    private fun inferEmulatorLoopback(primary: String): String {
+        if (primary.isBlank()) return ""
+        return try {
+            val u = URI(primary)
+            val scheme = u.scheme ?: "http"
+            val port = u.port
+            val portPart = if (port > 0) ":$port" else ""
+            "$scheme://10.0.2.2$portPart"
+        } catch (_: Exception) {
+            "http://10.0.2.2:8000"
+        }
+    }
+
     private val api: HerbReviewApi? by lazy {
-        val base = BuildConfig.HERB_API_BASE_URL.trim().trimEnd('/')
+        val base = resolvedApiOrigin().trim().trimEnd('/')
         if (base.isEmpty()) return@lazy null
         val normalized = "$base/api/v1/"
         val logging = HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC }
@@ -67,7 +98,7 @@ object HerbReviewRemote {
             .create(HerbReviewApi::class.java)
     }
 
-    fun isConfigured(): Boolean = BuildConfig.HERB_API_BASE_URL.isNotBlank()
+    fun isConfigured(): Boolean = resolvedApiOrigin().isNotBlank()
 
     fun logout() {
         HerbApiAuth.bearerToken = null
@@ -115,6 +146,46 @@ object HerbReviewRemote {
                 )
             }
             throw e
+        }
+    }
+
+    suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmNewPassword: String,
+    ) {
+        val service = api ?: throw IllegalStateException("API 未配置")
+        ensureLoggedIn()
+        try {
+            service.changePassword(
+                ChangePasswordRequestDto(
+                    currentPassword = currentPassword,
+                    newPassword = newPassword,
+                    confirmNewPassword = confirmNewPassword,
+                ),
+            )
+        } catch (e: HttpException) {
+            val detail = fastApiDetailOrNull(e)
+            throw IllegalStateException(detail ?: (e.message() ?: "修改失败（${e.code()}）"))
+        }
+    }
+
+    private fun fastApiDetailOrNull(e: HttpException): String? {
+        val raw = try {
+            e.response()?.errorBody()?.string()
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return try {
+            val el = JsonParser.parseString(raw).asJsonObject.get("detail") ?: return null
+            when {
+                el.isJsonNull -> null
+                el.isJsonPrimitive -> el.asString
+                el.isJsonArray -> el.asJsonArray.joinToString { it.asString }
+                else -> el.toString()
+            }
+        } catch (_: Exception) {
+            raw.take(160)
         }
     }
 
@@ -175,7 +246,7 @@ object HerbReviewRemote {
         stepId: Int,
         recognizedName: String?,
         matchStatus: String,
-        reviewerComment: String = "模拟拍摄回写",
+        reviewerComment: String = "拍摄识别回写",
         llmConfidence: Double? = null,
         llmRawResponse: String? = null,
         includeLlmFields: Boolean = false,
